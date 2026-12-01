@@ -14,12 +14,12 @@
             <el-option label="DeepSeek 云端" value="deepseek" />
             </el-select>
             </el-form-item>
-            <el-form-item>
             <el-form-item label="模型名称">
                 <el-select v-model="form.model_name" style="width: 260px">
                 <el-option v-for="m in modelOptions" :key="m" :label="m" :value="m" />
                 </el-select>
             </el-form-item>
+            <el-form-item>
             <el-button type="primary" @click="save">{{ editingId ? '保存修改' : '新增Prompt' }}</el-button>
             </el-form-item>
             </el-form>
@@ -77,8 +77,8 @@
                 form.name = ''
                 form.description = ''
                 form.system_prompt = ''
-                form.model_provider = ''
-                form.model_name = ''
+                form.model_provider = 'ollama'
+                form.model_name = 'deepseek-r1:7b'
              }
             async function editRow(row: Prompt) {
               Object.assign(form, row)      // 把这一行的数据拷进 form

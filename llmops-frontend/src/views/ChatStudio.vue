@@ -200,8 +200,14 @@ style="margin-top: 10px"
     :closable="false"
   />
   <el-alert
+    v-else-if="ragStatus === 'error'"
+    title="向量检索失败，请检查向量服务后重试"
+    type="error"
+    :closable="false"
+  />
+  <el-alert
     v-else-if="ragStatus === 'no_hit'"
-    title="本次未命中知识库，以下为通用知识"
+    title="本次未命中知识库"
     type="warning"
     :closable="false"
   />
@@ -220,7 +226,14 @@ style="margin-top: 10px"
       <div v-for="(s, i) in sources" :key="i" class="source-item">
         <span class="source-title">{{ s.title || '来源 ' + (i + 1) }}</span>
         <span v-if="s.score != null" class="source-score">score={{ s.score?.toFixed(4) }}</span>
-        <a v-if="s.source" :href="s.source" target="_blank" class="source-link">{{ s.source }}</a>
+        <a
+          v-if="isHttpSource(s.source)"
+          :href="s.source || undefined"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="source-link"
+        >{{ s.source }}</a>
+        <span v-else-if="s.source" class="source-file">{{ s.source }}</span>
         <p v-if="s.snippet" class="source-snippet">{{ s.snippet }}</p>
       </div>
     </div>
@@ -316,6 +329,10 @@ watch(
       form.model_name = value === 'ollama' ? 'deepseek-r1:7b' : 'deepseek-chat'
     }
 )
+function isHttpSource(source: string | null | undefined): boolean {
+  return !!source && /^https?:\/\//i.test(source)
+}
+
 /** 从 meta / done / 非流式响应里读取本次实际打分信息 */
 function applyScoreInfo(info: {
   score_mode?: string | null
@@ -453,11 +470,13 @@ async function submit() {
   }
   controller.value = ctrl
 
-  // 是否已收到实质输出（reasoning/delta）：决定失败后能否安全降级到非流式
+  // 是否已收到实质输出（reasoning/delta）：决定传输失败后能否安全降级到非流式
   let hasSubstantiveOutput = false
   // 是否收到 done：只有 done 才算流式正常完成
   let doneReceived = false
   let streamError = ''
+  // SSE error 事件表示服务端已经处理过这次请求，不能再自动打一遍非流式
+  let streamBusinessError = false
 
   try {
     try {
@@ -499,6 +518,7 @@ async function submit() {
             timingsText.value = formatTimings(d.timings)
           },
           onError(message) {
+            streamBusinessError = true
             streamError = message || '流式生成失败'
             ElMessage.error(streamError)
           },
@@ -517,9 +537,9 @@ async function submit() {
       return
     }
 
-    if (!doneReceived) {
+    if (!doneReceived && !streamBusinessError) {
       if (!hasSubstantiveOutput) {
-        // 首个实质输出前就失败：降级调用原有非流式 /chat，保持旧行为
+        // 连接层失败、且没有收到业务 error：流式通道不可用时才降级一次
         ElMessage.warning('流式输出不可用，已自动降级为非流式请求')
         streamPhase.value = '正在重试（非流式）…'
         const res = await sendChat(payload, ctrl.signal)
@@ -625,6 +645,12 @@ onMounted(() => { loadPrompts(); loadConversations(); loadChatOptions() })
   display: block;
   font-size: 12px;
   color: #409eff;
+  word-break: break-all;
+}
+.source-file {
+  display: block;
+  font-size: 12px;
+  color: #606266;
   word-break: break-all;
 }
 .source-snippet {

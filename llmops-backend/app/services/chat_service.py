@@ -10,7 +10,7 @@ from app.schemas.chat import ChatRequest
 from app.services.llm_service import LLMService
 from app.services.prompt_service import PromptService
 from app.services import grounding, query_alias, query_rewrite
-from app.services.rag_service import RAGService
+from app.services.rag_service import RAGService, RetrievalFailed
 from app.services.text_clean import InputCleaner
 from app.services.image_input import extract_image_text, merge_query, public_meta
 from app.core.config import settings
@@ -18,13 +18,20 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
-def _canned_stream(answer: str, provider: str, model_name: str):
+# 检索基础设施失败时的说明。不得使用无命中固定话术，避免把故障记成「知识库没有」。
+RETRIEVAL_ERROR_ANSWER = (
+    "向量检索失败，本次无法确认知识库是否包含相关内容。"
+    "请检查向量服务是否可用后重试。"
+)
+
+
+def _canned_stream(answer: str, provider: str, model_name: str, reasoning: str | None = None):
     """把固定话术包装成与 LLM 流式同构的分片，复用下游的 delta / done 处理。"""
     yield {"content": answer}
     yield {
         "done": True,
         "answer": answer,
-        "reasoning": "知识库未检索到相关内容，直接返回固定话术。",
+        "reasoning": reasoning or "知识库未检索到相关内容，直接返回固定话术。",
         "model_provider": provider,
         "model_name": model_name,
         "total_tokens": 0,
@@ -126,10 +133,14 @@ class ChatService:
             if prompt:
                 prompt_name = prompt.name
                 system_prompt = prompt.system_prompt
-                provider = req.model_provider or prompt.model_provider or provider
-                model_name = req.model_name or prompt.model_name
+                # 选中模板后，模型与采样参数同一套规则：全部以模板为准。
+                # 请求里的 model_provider / model_name 不再盖掉模板（前端总会带上当前下拉框的值）。
+                provider = (prompt.model_provider or "").strip() or provider
+                model_name = (prompt.model_name or "").strip() or None
                 temperature = prompt.temperature
                 top_p = prompt.top_p
+                workflow_reasoning[1] = f"模型提供商：{provider}"
+                workflow_reasoning[2] = f"模型名称：{model_name or '默认模型'}"
                 workflow_reasoning.append(f"步骤4：使用 Prompt 模板：{prompt_name}。")
             else:
                 workflow_reasoning.append("步骤4：未找到指定 Prompt，使用默认系统提示词。")
@@ -268,16 +279,25 @@ class ChatService:
             )
         # search() 内部已完成「取宽候选 → 按阈值过滤 → 截断」，此处不再重复过滤
         # timing 只写不读：把检索/精排耗时直接记到本轮 ctx 里，供日志与响应展示
-        rag_docs = self.rag.search(
-            db, search_query, use_rerank=req.use_rerank, timing=ctx.get("timings"),
-        )
-        if not rag_docs and search_query.strip() != query.strip():
-            # 改写没召回到东西：用原句兜底再检一次，避免"改坏"比"不改"更差
+        try:
             rag_docs = self.rag.search(
-                db, query, use_rerank=req.use_rerank, timing=ctx.get("timings"),
+                db, search_query, use_rerank=req.use_rerank, timing=ctx.get("timings"),
             )
-            rewrite_meta["fallback"] = "origin"
-            workflow_reasoning.append("步骤6-2：改写未召回，已用原句兜底重检。")
+            if not rag_docs and search_query.strip() != query.strip():
+                # 改写没召回到东西：用原句兜底再检一次，避免"改坏"比"不改"更差
+                rag_docs = self.rag.search(
+                    db, query, use_rerank=req.use_rerank, timing=ctx.get("timings"),
+                )
+                rewrite_meta["fallback"] = "origin"
+                workflow_reasoning.append("步骤6-2：改写未召回，已用原句兜底重检。")
+        except RetrievalFailed as exc:
+            ctx["rag_docs"] = []
+            ctx["rag_status"] = "error"
+            ctx["canned_answer"] = RETRIEVAL_ERROR_ANSWER
+            workflow_reasoning.append(
+                f"步骤6：向量检索失败（{exc}），本次按检索失败处理，不调用模型，也不记为无命中。"
+            )
+            return
         ctx["rag_docs"] = rag_docs
         rerank_requested, rerank_available, score_mode = self.rag.rerank_state(req.use_rerank)
         ctx["score_mode"] = score_mode
@@ -414,10 +434,15 @@ class ChatService:
         self._apply_rag(db, req, ctx)
         try:
             if ctx.get("canned_answer"):
-                ctx["workflow_reasoning"].append("步骤7：知识库无命中，直接返回固定话术（未调用模型）。")
+                if ctx.get("rag_status") == "error":
+                    ctx["workflow_reasoning"].append("步骤7：向量检索失败，直接返回失败说明（未调用模型）。")
+                    canned_reasoning = "向量检索失败，未调用模型。"
+                else:
+                    ctx["workflow_reasoning"].append("步骤7：知识库无命中，直接返回固定话术（未调用模型）。")
+                    canned_reasoning = "知识库未检索到相关内容，直接返回固定话术。"
                 result = {
                     "answer": ctx["canned_answer"],
-                    "reasoning": "知识库未检索到相关内容，直接返回固定话术。",
+                    "reasoning": canned_reasoning,
                     "model_provider": ctx["provider"],
                     "model_name": ctx["model_name"],
                     "total_tokens": 0,
@@ -514,17 +539,22 @@ class ChatService:
                     "rewrite": self._rewrite_public(ctx.get("rewrite_meta")),
                 },
             }
-            ctx["workflow_reasoning"].append(
-                "步骤7：知识库无命中，直接返回固定话术（未调用模型）。"
-                if ctx.get("canned_answer")
-                else "步骤7：调用大模型生成回答（流式）。"
-            )
+            if ctx.get("rag_status") == "error":
+                step7 = "步骤7：向量检索失败，直接返回失败说明（未调用模型）。"
+                canned_reasoning = "向量检索失败，未调用模型。"
+            elif ctx.get("canned_answer"):
+                step7 = "步骤7：知识库无命中，直接返回固定话术（未调用模型）。"
+                canned_reasoning = "知识库未检索到相关内容，直接返回固定话术。"
+            else:
+                step7 = "步骤7：调用大模型生成回答（流式）。"
+                canned_reasoning = None
+            ctx["workflow_reasoning"].append(step7)
             yield {"event": "status", "data": {"phase": "generating"}}
 
             t_llm = time.perf_counter()
             if ctx.get("canned_answer"):
                 model_stream = _canned_stream(
-                    ctx["canned_answer"], ctx["provider"], ctx["model_name"]
+                    ctx["canned_answer"], ctx["provider"], ctx["model_name"], canned_reasoning,
                 )
             else:
                 model_stream = self.llm.chat_stream(

@@ -133,6 +133,13 @@ with open(stop_words_file, encoding="utf-8") as f:
     stop_words = set(f.read().split())
 
 
+class RetrievalFailed(Exception):
+    """向量检索基础设施失败（embedding / Chroma）。
+
+    与「知识库无命中」分开：调用方不得把这个异常记成或展示成无命中。
+    """
+
+
 @dataclass
 class RetrievedChunk:
     title: str
@@ -150,9 +157,21 @@ class RAGService:
     def add_document(self, db: Session, title: str, content: str, source: str | None = None):
         doc = KnowledgeDocument(title=title, content=content, source=source)
         db.add(doc)
-        db.commit()
+        # 先 flush 拿到自增 id。这一步失败与向量库无关，原样抛出，不写成检索/向量错误。
+        db.flush()
+        try:
+            self._sync_to_chroma(doc)
+            db.commit()
+        except Exception as exc:
+            doc_id = doc.id
+            db.rollback()
+            self._drop_vectors(doc_id)
+            logger.warning("知识库写入已回滚（向量写入失败）：%s", exc)
+            raise HTTPException(
+                status_code=503,
+                detail="向量库写入失败，文档未保存，MySQL 与向量库已保持一致。",
+            ) from exc
         db.refresh(doc)
-        self._sync_to_chroma(doc)
         return doc
 
     def list_documents(self, db: Session, offset: int = 0, limit: int | None = None):
@@ -203,8 +222,9 @@ class RAGService:
                 return self._multi_query_cosine(db, subs, candidate_k, feed_topk, timing)
 
         chunks = self._retrieve_candidates(db, query, candidate_k)
+        # None 只可能来自旧调用方；生产路径在失败时直接抛 RetrievalFailed，不能当成无命中。
         if chunks is None:
-            return []
+            raise RetrievalFailed("向量检索失败")
         if timing is not None:
             timing["retrieve_ms"] = int((time.perf_counter() - t_retrieve) * 1000)
 
@@ -256,8 +276,11 @@ class RAGService:
                 break
         return out
 
-    def _retrieve_candidates(self, db, query: str, candidate_k: int) -> list[RetrievedChunk] | None:
-        """候选池：开混合走 RRF 融合，否则纯向量；都失败返回 None 由调用方降级。"""
+    def _retrieve_candidates(self, db, query: str, candidate_k: int) -> list[RetrievedChunk]:
+        """候选池：开混合走 RRF 融合，否则纯向量。
+
+        混合检索失败仍回退纯向量。纯向量失败抛出 RetrievalFailed，不再返回空列表冒充无命中。
+        """
         if settings.RAG_HYBRID_ENABLED:
             # 延迟导入：未启用时 hybrid_service / jieba 不参与启动
             from app.services import hybrid_service
@@ -268,12 +291,9 @@ class RAGService:
                     logger.warning("RAG 混合检索失败，回退纯向量检索：%s", exc)
         try:
             return self._dense_chunks(db, query, candidate_k)
-        except Exception as exc:  # pragma: no cover - 运行时保护
-            # embedding 服务不可用（云端余额不足 / 网络不通 / 本地 Ollama 没起）时
-            # 不要让整个对话请求 500：降级为「本轮没有知识库内容」，让模型用通用知识回答，
-            # 并把真实原因留在日志里，避免静默失败。
-            logger.warning("RAG 向量检索失败，本轮按空上下文处理：%s", exc)
-            return None
+        except Exception as exc:
+            logger.warning("RAG 向量检索失败：%s", exc)
+            raise RetrievalFailed("向量检索失败") from exc
 
     def _multi_query_cosine(self, db, subs: list[str], candidate_k: int, feed_topk: int,
                             timing: dict | None = None) -> list[RetrievedChunk]:
@@ -488,22 +508,66 @@ class RAGService:
         if source is not None:
             doc.source = source
 
-        db.commit()
+        try:
+            db.flush()
+            # 一篇文档对应多个 chunk 向量，按 metadata 里的文档 id 删除它的全部片段
+            vectorstore._collection.delete(where={"id": knowledge_id})
+            self._sync_to_chroma(doc)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            restored = self._restore_vectors(db, knowledge_id)
+            detail = "向量库更新失败，文档修改已回滚。"
+            if not restored:
+                detail += "向量补偿未成功，请稍后重试或重新索引。"
+            logger.warning("知识库更新已回滚（向量写入失败）：%s", exc)
+            raise HTTPException(status_code=503, detail=detail) from exc
         db.refresh(doc)
-        # 一篇文档对应多个 chunk 向量，按 metadata 里的文档 id 删除它的全部片段
-        vectorstore._collection.delete(where={"id": knowledge_id})
-        self._sync_to_chroma(doc)
         return doc
 
     def delete_document(self, db, knowledge_id):
         doc = db.query(KnowledgeDocument).filter(KnowledgeDocument.id == knowledge_id).first()
         if not doc:
             raise HTTPException(status_code=404, detail=f"知识库文档不存在，ID: {knowledge_id}")
-        db.delete(doc)
-        db.commit()
-        vectorstore._collection.delete(where={"id": knowledge_id})
+        # 向量删不掉就保留 MySQL，避免先删库再丢向量。
+        try:
+            vectorstore._collection.delete(where={"id": knowledge_id})
+        except Exception as exc:
+            logger.warning("向量删除失败，MySQL 文档保留：%s", exc)
+            raise HTTPException(status_code=503, detail="向量库删除失败，文档未删除。") from exc
+        try:
+            db.delete(doc)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            restored = self._restore_vectors(db, knowledge_id)
+            detail = "文档删除失败，MySQL 记录已保留。"
+            if not restored:
+                detail += "向量补偿未成功，请稍后重试或重新索引。"
+            logger.warning("知识库删除已回滚：%s", exc)
+            raise HTTPException(status_code=503, detail=detail) from exc
         _invalidate_hybrid_index()
         return {"message": "知识库文档删除成功"}
+
+    def _drop_vectors(self, knowledge_id: int) -> None:
+        """尽力删掉某篇文档的向量。失败只记日志，不掩盖调用方要返回的错误。"""
+        try:
+            vectorstore._collection.delete(where={"id": knowledge_id})
+        except Exception as exc:
+            logger.warning("清理文档向量失败（id=%s）：%s", knowledge_id, exc)
+
+    def _restore_vectors(self, db: Session, knowledge_id: int) -> bool:
+        """MySQL 回滚之后，按库里仍在的原文把向量补回去。"""
+        try:
+            doc = db.query(KnowledgeDocument).filter(KnowledgeDocument.id == knowledge_id).first()
+            self._drop_vectors(knowledge_id)
+            if doc is None:
+                return True
+            self._sync_to_chroma(doc)
+            return True
+        except Exception as exc:
+            logger.warning("向量补偿失败（id=%s）：%s", knowledge_id, exc)
+            return False
 
     def _convert_to_knowledge_doc(self, db: Session, r):
         """

@@ -142,9 +142,10 @@ export interface ChatResponse {
   timings?: PhaseTimings | null
 }
 
-/** RAG 判定四态：off=未启用，no_hit=启用但无过阈值片段，
- *  weak_hit=top1 仅勉强过阈值（不可当可靠依据），hit=正常命中 */
-export type RagStatus = 'off' | 'no_hit' | 'weak_hit' | 'hit'
+/** RAG 判定：off=未启用，no_hit=启用但无过阈值片段，
+ *  weak_hit=top1 仅勉强过阈值（不可当可靠依据），hit=正常命中，
+ *  error=向量检索失败（不是无命中） */
+export type RagStatus = 'off' | 'no_hit' | 'weak_hit' | 'hit' | 'error'
 
 /** SSE 流式聊天的 meta 事件（event: meta），连接建立后先行下发 */
 export interface ChatStreamMeta {

@@ -40,7 +40,7 @@ class ChatResponse(BaseModel):
     latency_ms: int
     ##
     conversation_id: str | None = None
-    rag_status: str = "off"  # off / no_hit / hit —— 不要让前端靠 sources 是否为空反推
+    rag_status: str = "off"  # off / no_hit / weak_hit / hit / error（检索失败，不是无命中）
     sources: list[dict] = []  # 每个元素带 score
     # 本次实际生效的打分方式：off / cosine / rerank；rerank_requested 是用户意图，
     # rerank_available 表示服务端精排是否真的可用（不可用时已回退余弦）

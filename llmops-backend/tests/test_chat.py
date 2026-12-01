@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """聊天接口回归测试（鉴权 + RAG 三态），LLM/RAG 全 mock，不碰 Ollama/Chroma/MySQL。"""
 from app.core.config import settings
+from app.models.prompt import Prompt
+from app.services.chat_service import RETRIEVAL_ERROR_ANSWER
 from app.services.llm_service import LLMService
-from app.services.rag_service import RAGService, RetrievedChunk
+from app.services.rag_service import RAGService, RetrievalFailed, RetrievedChunk
 
 FAKE_RESULT = {
     "answer": "测试回答",
@@ -131,3 +133,76 @@ def test_chat_hit_boundary_is_inclusive(client, auth_headers, monkeypatch):
         headers=auth_headers,
     )
     assert r.json()["rag_status"] == "hit"
+
+
+def test_chat_retrieval_failure_is_not_no_hit(client, auth_headers, monkeypatch):
+    """向量检索抛错时必须标成 error，不能复用无命中话术，也不能再去调模型。"""
+    def _boom(*a, **kw):
+        raise AssertionError("检索失败不应调用模型")
+
+    monkeypatch.setattr(LLMService, "chat", _boom)
+    monkeypatch.setattr(
+        RAGService,
+        "search",
+        lambda self, db, query, use_rerank=None, timing=None: (_ for _ in ()).throw(
+            RetrievalFailed("embedding down")
+        ),
+    )
+
+    r = client.post(
+        "/api/chat",
+        json={"query": "润滑脂型号是什么", "use_rag": True},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["rag_status"] == "error"
+    assert body["answer"] == RETRIEVAL_ERROR_ANSWER
+    assert body["answer"] != settings.RAG_NO_HIT_REPLY_TEXT
+    assert "知识库里没有" not in body["answer"]
+    assert "未检索到相关内容" not in body["answer"]
+    assert "未命中" not in body["answer"]
+    assert "未检索到相关内容" not in (body["reasoning"] or "")
+    assert body["sources"] == []
+    assert body["total_tokens"] == 0
+
+
+def test_selected_prompt_supplies_model_and_sampling(client, auth_headers, db_session, monkeypatch):
+    """选中模板后，模型提供商、模型名、temperature、top_p 都走模板，不让请求里的模型盖掉模板。"""
+    captured = {}
+
+    def _chat(self, **kw):
+        captured.update(kw)
+        return FAKE_RESULT
+
+    monkeypatch.setattr(LLMService, "chat", _chat)
+    db_session.add(Prompt(
+        name="模板A",
+        system_prompt="只回答设备问题",
+        model_provider="ollama",
+        model_name="deepseek-r1:7b",
+        temperature=0.2,
+        top_p=0.4,
+    ))
+    db_session.commit()
+    prompt_id = db_session.query(Prompt).one().id
+
+    r = client.post(
+        "/api/chat",
+        json={
+            "query": "你好",
+            "use_rag": False,
+            "prompt_id": prompt_id,
+            "model_provider": "deepseek",
+            "model_name": "deepseek-chat",
+            "temperature": 0.7,
+            "top_p": 0.9,
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 200
+    assert captured["provider"] == "ollama"
+    assert captured["model_name"] == "deepseek-r1:7b"
+    assert captured["temperature"] == 0.2
+    assert captured["top_p"] == 0.4
+    assert captured["system_prompt"] == "只回答设备问题"

@@ -5,9 +5,9 @@ import json
 from app.core.config import settings
 from app.models.chat_log import ChatLog
 from app.schemas.chat import ChatRequest
-from app.services.chat_service import ChatService
+from app.services.chat_service import RETRIEVAL_ERROR_ANSWER, ChatService
 from app.services.llm_service import LLMService
-from app.services.rag_service import RAGService, RetrievedChunk
+from app.services.rag_service import RAGService, RetrievalFailed, RetrievedChunk
 
 FAKE_DONE = {
     "done": True,
@@ -137,3 +137,33 @@ def test_stream_error_event_and_failed_log(db_session, monkeypatch):
     log = db_session.query(ChatLog).one()
     assert log.status == "failed"
     assert "模型调用失败" in log.error_message
+
+
+def test_stream_retrieval_failure_is_not_no_hit(db_session, monkeypatch):
+    """检索失败走说明文案和 rag_status=error，不产生 error 事件，也不调用模型。"""
+    def _boom(*a, **kw):
+        raise AssertionError("检索失败不应调用模型")
+
+    monkeypatch.setattr(LLMService, "chat_stream", _boom)
+    monkeypatch.setattr(
+        RAGService,
+        "search",
+        lambda self, db, query, use_rerank=None, timing=None: (_ for _ in ()).throw(
+            RetrievalFailed("embedding down")
+        ),
+    )
+
+    events = list(ChatService().stream(db_session, ChatRequest(query="润滑脂型号", use_rag=True)))
+    assert events[-1]["event"] == "done"
+    meta = [e for e in events if e["event"] == "meta"][0]["data"]
+    done = events[-1]["data"]
+    assert meta["rag_status"] == "error"
+    assert done["rag_status"] == "error"
+    assert done["answer"] == RETRIEVAL_ERROR_ANSWER
+    assert "知识库里没有" not in done["answer"]
+    assert "未检索到相关内容" not in done["answer"]
+    assert "未检索到相关内容" not in (done["reasoning"] or "")
+    assert done["total_tokens"] == 0
+    log = db_session.query(ChatLog).one()
+    assert log.status == "success"
+    assert log.assistant_output == RETRIEVAL_ERROR_ANSWER

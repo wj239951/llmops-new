@@ -13,7 +13,11 @@ async def parse_file(file: UploadFile) -> str:
     match ext:
         case "txt" | "md" | "py" | "json":
             content = await file.read()
-            return content.decode("utf-8")
+            try:
+                # utf-8-sig 仍只接受 UTF-8（含 BOM）；GBK 等非 UTF-8 交给下面转成可理解的 400。
+                return content.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                raise ValueError("文本文件不是 UTF-8 编码，请另存为 UTF-8 后重新上传")
         case "pdf":
             return await parse_pdf(file)
         case _:
