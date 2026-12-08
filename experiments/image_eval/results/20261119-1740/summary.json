@@ -1,0 +1,46 @@
+{
+  "time": "20261119-1740",
+  "n_total": 3,
+  "n_valid": 3,
+  "overall": {
+    "n": 3,
+    "char_acc": 1.0,
+    "entity_recall": 1.0,
+    "hallucination": 0.0,
+    "mean_ms": 1813.3
+  },
+  "by_category": {
+    "form": {
+      "n": 1,
+      "char_acc": 1.0,
+      "entity_recall": 1.0,
+      "hallucination": 0.0,
+      "mean_ms": 1918.0
+    },
+    "nameplate": {
+      "n": 1,
+      "char_acc": 1.0,
+      "entity_recall": 1.0,
+      "hallucination": 0.0,
+      "mean_ms": 1919.0
+    },
+    "screenshot": {
+      "n": 1,
+      "char_acc": 1.0,
+      "entity_recall": 1.0,
+      "hallucination": 0.0,
+      "mean_ms": 1603.0
+    }
+  },
+  "by_quality": {
+    "clean": {
+      "n": 3,
+      "char_acc": 1.0,
+      "entity_recall": 1.0,
+      "hallucination": 0.0,
+      "mean_ms": 1813.3
+    }
+  },
+  "elapsed_s": 6.6,
+  "note": "字符准确率=1-编辑距离（空白归一化）；实体召回=GT中字母数字串被读出的比例；幻觉率=OCR实体中GT没有的比例"
+}

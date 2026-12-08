@@ -1,0 +1,109 @@
+{
+  "time": "20261119-1743",
+  "n_total": 30,
+  "n_valid": 30,
+  "overall": {
+    "n": 30,
+    "char_acc": 0.999,
+    "entity_recall": 0.8375,
+    "hallucination": 0.1184,
+    "mean_ms": 1691.1
+  },
+  "by_category": {
+    "form": {
+      "n": 10,
+      "char_acc": 1.0,
+      "entity_recall": 1.0,
+      "hallucination": 0.0,
+      "mean_ms": 1716.2
+    },
+    "nameplate": {
+      "n": 10,
+      "char_acc": 1.0,
+      "entity_recall": 1.0,
+      "hallucination": 0.0,
+      "mean_ms": 1622.9
+    },
+    "screenshot": {
+      "n": 10,
+      "char_acc": 0.9971,
+      "entity_recall": 0.5125,
+      "hallucination": 0.3552,
+      "mean_ms": 1734.2
+    }
+  },
+  "by_quality": {
+    "aug_blur": {
+      "n": 3,
+      "char_acc": 1.0,
+      "entity_recall": 0.8333,
+      "hallucination": 0.1111,
+      "mean_ms": 1742.7
+    },
+    "aug_chat": {
+      "n": 3,
+      "char_acc": 0.9952,
+      "entity_recall": 0.8333,
+      "hallucination": 0.1111,
+      "mean_ms": 1781.7
+    },
+    "aug_glare": {
+      "n": 3,
+      "char_acc": 1.0,
+      "entity_recall": 0.875,
+      "hallucination": 0.0952,
+      "mean_ms": 1451.3
+    },
+    "aug_glare_tilt": {
+      "n": 3,
+      "char_acc": 1.0,
+      "entity_recall": 0.8333,
+      "hallucination": 0.1111,
+      "mean_ms": 1658.7
+    },
+    "aug_harsh": {
+      "n": 3,
+      "char_acc": 1.0,
+      "entity_recall": 0.75,
+      "hallucination": 0.2,
+      "mean_ms": 1675.3
+    },
+    "aug_lowlight": {
+      "n": 3,
+      "char_acc": 1.0,
+      "entity_recall": 0.7917,
+      "hallucination": 0.1667,
+      "mean_ms": 1815.0
+    },
+    "aug_lowlight_blur": {
+      "n": 3,
+      "char_acc": 0.9952,
+      "entity_recall": 0.7917,
+      "hallucination": 0.1667,
+      "mean_ms": 1415.7
+    },
+    "aug_tilt": {
+      "n": 3,
+      "char_acc": 1.0,
+      "entity_recall": 0.8333,
+      "hallucination": 0.1111,
+      "mean_ms": 1705.0
+    },
+    "aug_tilt_blur": {
+      "n": 3,
+      "char_acc": 1.0,
+      "entity_recall": 0.8333,
+      "hallucination": 0.1111,
+      "mean_ms": 1712.3
+    },
+    "clean": {
+      "n": 3,
+      "char_acc": 1.0,
+      "entity_recall": 1.0,
+      "hallucination": 0.0,
+      "mean_ms": 1953.3
+    }
+  },
+  "elapsed_s": 52.0,
+  "note": "字符准确率=1-编辑距离（空白归一化）；实体召回=GT中字母数字串被读出的比例；幻觉率=OCR实体中GT没有的比例"
+}

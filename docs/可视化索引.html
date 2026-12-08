@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLMOps 项目 · 可视化索引</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --surface: #ffffff;
+    --text: #1f2328;
+    --muted: #6a737d;
+    --border: #e3e6ea;
+    --accent: #4a78b5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 20px 64px;
+    background: var(--bg); color: var(--text);
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 8px; font-weight: 600; }
+  .lead { color: var(--muted); font-size: 14px; margin: 0 0 28px; }
+  h2 {
+    font-size: 17px; font-weight: 600; margin: 36px 0 6px;
+    padding-bottom: 8px; border-bottom: 1px solid var(--border);
+  }
+  .sec-desc { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; overflow: hidden; display: flex; flex-direction: column;
+  }
+  .thumb {
+    width: 100%; aspect-ratio: 4 / 3; object-fit: contain;
+    background: #fff; border-bottom: 1px solid var(--border);
+    cursor: zoom-in; padding: 8px;
+  }
+  .body { padding: 12px 14px 14px; flex: 1; }
+  .title { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+  .q { font-size: 12px; color: var(--accent); margin: 0 0 6px; }
+  .desc { font-size: 12px; color: var(--muted); margin: 0; }
+  .tag {
+    display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px;
+    background: #eef3f9; color: #4a78b5; margin-top: 8px;
+  }
+  .tag.new { background: #e9f5ee; color: #3f8a55; }
+  .path { font-family: Consolas, monospace; font-size: 11px; color: #8a8a8a; margin-top: 8px; }
+  .route {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 20px; margin-top: 12px;
+  }
+  .route ol { margin: 8px 0 0; padding-left: 22px; font-size: 13px; }
+  .route li { margin-bottom: 5px; }
+  .note {
+    background: #fff8ea; border: 1px solid #f0dcae; border-radius: 10px;
+    padding: 12px 16px; font-size: 12.5px; color: #6b5320; margin-top: 24px;
+  }
+  #lightbox {
+    display: none; position: fixed; inset: 0; background: rgba(20,24,30,.88);
+    z-index: 50; align-items: center; justify-content: center; padding: 24px;
+    cursor: zoom-out;
+  }
+  #lightbox img { max-width: 96vw; max-height: 94vh; object-fit: contain; background: #fff; }
+  #lightbox.show { display: flex; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>LLMOps 项目 · 可视化索引</h1>
+  <p class="lead">工业知识库 RAG 问答平台。12 张图分成两类：<strong>运行时链路</strong>（系统怎么跑）与 <strong>全局认知</strong>（怎么读、为什么这么设计、怎么运维）。点击任意图可放大。</p>
+
+  <h2>一、运行时链路（先看这组）</h2>
+  <p class="sec-desc">回答「一次提问在系统里经历了什么」。建议按 1 → 2 → 3 的顺序读。</p>
+  <div class="grid" id="grid-runtime"></div>
+
+  <h2>二、全局认知与决策（理解设计意图）</h2>
+  <p class="sec-desc">回答「项目有哪些文档、为什么这样选型、模型服务怎么部署、挂了会怎样」。新人建议先读第一张文档地图。</p>
+  <div class="grid" id="grid-guide"></div>
+
+  <h2>三、评测与数据</h2>
+  <p class="sec-desc">回答「数字是怎么来的、结论可信吗」。</p>
+  <div class="grid" id="grid-eval"></div>
+
+  <h2>推荐阅读路径</h2>
+  <div class="route">
+    <ol>
+      <li><strong>项目文档地图</strong> → 建立整体印象，知道 21 篇报告分别讲什么</li>
+      <li><strong>项目架构图</strong> → 六层分层与模块职责</li>
+      <li><strong>用户输入数据流转图</strong> → 同一请求里原文如何变成检索查询与模型上下文</li>
+      <li><strong>请求时序图</strong> → 12 步耗时拆解（LLM 占 95%）</li>
+      <li><strong>技术决策演进</strong> → 每个技术选择背后的实验依据</li>
+      <li><strong>视觉路线决策</strong> → 为什么放弃 VLM、选 RapidOCR</li>
+      <li><strong>模型服务拓扑 / 能力开关与降级</strong> → 部署与运维前必读</li>
+      <li><strong>评测体系全图</strong> → 复现所有数字</li>
+    </ol>
+  </div>
+
+  <div class="note">
+    <strong>重绘说明：</strong>全部 PNG 由 <code>docs/draw_*.py</code>（matplotlib，Microsoft YaHei）生成，改完直接重跑即可更新。
+    新增的 <code>draw_guide.py</code> / <code>draw_ops.py</code> 使用相对路径，不依赖本机 <code>D:\</code> 目录；
+    部分早期脚本仍含硬编码路径，跨机器重绘时需先替换。
+    运行：<code>D:/anaconda/python.exe docs/draw_guide.py</code> 与 <code>docs/draw_ops.py</code>。
+  </div>
+</div>
+
+<div id="lightbox"><img id="lightbox-img" alt="放大预览"></div>
+
+<script>
+const items = [
+  { g: "runtime", f: "项目架构图.png", t: "项目架构图", q: "系统由哪几层构成？",
+    d: "六层分层：前端 → 接入 → 编排 → 检索 → 数据 → 外部服务，含 12 步编排模块与全部外部依赖。" },
+  { g: "runtime", f: "用户输入数据流转图.png", t: "用户输入数据流转图", q: "同一请求里数据怎么变？",
+    d: "12 步展示原文 → 清洗 → OCR → 合并 → 归一/改写 → 检索 → 生成 → 落库，并标出三个容易混淆的边界。" },
+  { g: "runtime", f: "请求时序图.png", t: "请求时序图", q: "时间花在哪一步？",
+    d: "一次提问的完整时序（实测样例）：检索 206ms、精排 494ms、LLM 13.0s，占总耗时 95%。" },
+  { g: "guide", f: "项目文档地图.png", t: "项目文档地图", q: "21 篇报告该从哪读起？",
+    d: "按主题分五组（检索基座/生成与流式/输入治理/多模态/开发部署），附新人推荐阅读路径。", tag: "new" },
+  { g: "guide", f: "技术决策演进.png", t: "技术决策演进", q: "为什么是现在这套配置？",
+    d: "7 个关键决策点串联 docs 04–24，每步都带实验数据；含三条工程原则、视觉路线反思与当前状态。", tag: "new" },
+  { g: "guide", f: "视觉路线决策.png", t: "视觉路线决策", q: "为什么是 OCR 而不是 VLM？",
+    d: "场景分叉 → 三方案实测对比 → 结构蒸馏的代价 → 冻结结论，完整还原 docs/21 与 docs/22 的决策依据。", tag: "new" },
+  { g: "guide", f: "模型服务拓扑.png", t: "模型服务拓扑", q: "谁在哪个进程、占什么资源？",
+    d: "6 类模型能力、3 个本地服务进程 + 2 个云 API、端口清单，以及 6GB 显存约束与 GPU 隔离方案。", tag: "new" },
+  { g: "guide", f: "能力开关与降级.png", t: "能力开关与降级矩阵", q: "某个组件挂了会怎样？",
+    d: "10 项可选能力的配置项、默认值、实际运行值与失败降级行为，附三条降级原则。", tag: "new" },
+  { g: "eval", f: "检索评测可视化.png", t: "检索评测可视化", q: "检索质量如何？",
+    d: "183 题阈值标定、三模式消融、题型分布与延迟对比。" },
+  { g: "eval", f: "语料与召回漏斗.png", t: "语料与召回漏斗", q: "候选怎么被筛掉？",
+    d: "196 篇文档长度分布 + 1098 候选 → 144 过阈值 → 143 命中正确文档的漏斗。" },
+  { g: "eval", f: "端到端评测.png", t: "端到端评测", q: "真实回答可靠吗？",
+    d: "30 题端到端（可答/拒答）、引用溯源与 grounding 校验结果。" },
+  { g: "eval", f: "评测体系全图.png", t: "评测体系全图", q: "所有数字怎么复现？",
+    d: "6 套评测集、4 类指标口径、复现命令与门禁关系，并注明评测集规模与分布的已知边界。", tag: "new" },
+];
+
+function render() {
+  const map = { runtime: "grid-runtime", guide: "grid-guide", eval: "grid-eval" };
+  Object.entries(map).forEach(([k, id]) => {
+    document.getElementById(id).innerHTML = items.filter(i => i.g === k).map(i => `
+      <div class="card">
+        <img class="thumb" src="${encodeURI(i.f)}" alt="${i.t}" loading="lazy">
+        <div class="body">
+          <p class="title">${i.t}</p>
+          <p class="q">${i.q}</p>
+          <p class="desc">${i.d}</p>
+          ${i.tag ? `<span class="tag ${i.tag}">本次新增</span>` : ""}
+          <div class="path">docs/${i.f}</div>
+        </div>
+      </div>`).join("");
+  });
+  document.querySelectorAll(".thumb").forEach(img => {
+    img.addEventListener("click", () => {
+      document.getElementById("lightbox-img").src = img.src;
+      document.getElementById("lightbox").classList.add("show");
+    });
+  });
+  const lb = document.getElementById("lightbox");
+  lb.addEventListener("click", () => lb.classList.remove("show"));
+  document.addEventListener("keydown", e => { if (e.key === "Escape") lb.classList.remove("show"); });
+}
+render();
+</script>
+</body>
+</html>
