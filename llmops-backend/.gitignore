@@ -26,7 +26,10 @@ chroma_db/
 # jieba 分词运行时缓存
 jieba.cache
 
-# 评测产物：只保留用于回归门禁的基线，其余时间戳目录不入库
+# 评测产物：保留回归门禁基线与 120 题三模型汇总报告，其余大体积明细与时间戳目录不入库
 eval_results/*
 !eval_results/baseline/
 !eval_results/baseline_bank/
+!eval_results/agent_bench/
+eval_results/agent_bench/*/per_case.jsonl
+eval_results/agent_bench/aligned_120_answers.json

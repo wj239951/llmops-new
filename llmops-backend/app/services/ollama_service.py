@@ -1,4 +1,4 @@
-# 调用本地 Ollama 接口，访问 deepseek-r1:7b 模型。
+# 调用本地 Ollama 接口，访问本地对话/工具模型（默认 qwen3:4b）。
 import json
 import re
 
@@ -6,6 +6,13 @@ import requests
 from app.core.config import settings
 
 class OllamaService:
+    @staticmethod
+    def _build_options(temperature: float, top_p: float) -> dict:
+        opts: dict = {"temperature": temperature, "top_p": top_p}
+        if settings.OLLAMA_NUM_CTX > 0:
+            opts["num_ctx"] = settings.OLLAMA_NUM_CTX
+        return opts
+
     def _build_prompt(
         self,
         query: str,
@@ -122,10 +129,7 @@ class OllamaService:
                 "model": model,
                 "prompt": prompt,
                 "stream": False,
-                "options": {
-                    "temperature": temperature,
-                    "top_p": top_p,
-                },
+                "options": self._build_options(temperature, top_p),
             },
             timeout=120,
         )
@@ -177,10 +181,7 @@ class OllamaService:
                     "model": model,
                     "prompt": prompt,
                     "stream": True,
-                    "options": {
-                        "temperature": temperature,
-                        "top_p": top_p,
-                    },
+                    "options": self._build_options(temperature, top_p),
                 },
                 stream=True,
                 timeout=(10, 180),
@@ -218,6 +219,206 @@ class OllamaService:
             "done": True,
             "answer": final_answer,
             "reasoning": reasoning,
+            "model_provider": "ollama",
+            "model_name": model,
+            "total_tokens": prompt_tokens + eval_tokens,
+        }
+
+    @staticmethod
+    def _normalize_ollama_messages(messages: list[dict]) -> list[dict]:
+        """将 OpenAI 风格的 tool_calls/tool 消息转为 Ollama /api/chat 兼容格式。"""
+        out: list[dict] = []
+        for msg in messages:
+            role = msg.get("role", "user")
+            item: dict = {"role": role, "content": msg.get("content") or ""}
+            if role == "assistant" and msg.get("tool_calls"):
+                tc_list = []
+                for tc in msg["tool_calls"]:
+                    fn = tc.get("function") or {}
+                    raw_args = fn.get("arguments", tc.get("arguments", "{}"))
+                    if isinstance(raw_args, str):
+                        try:
+                            parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+                        except json.JSONDecodeError:
+                            parsed_args = {}
+                    elif isinstance(raw_args, dict):
+                        parsed_args = raw_args
+                    else:
+                        parsed_args = {}
+                    tc_list.append({
+                        "function": {
+                            "name": fn.get("name", tc.get("name", "")),
+                            "arguments": parsed_args,
+                        }
+                    })
+                item["tool_calls"] = tc_list
+            if role == "tool" and msg.get("name"):
+                item["tool_name"] = msg["name"]
+            out.append(item)
+        return out
+
+    @staticmethod
+    def _normalize_tool_calls(raw_calls: list | None) -> list[dict]:
+        normalized: list[dict] = []
+        for idx, tc in enumerate(raw_calls or []):
+            fn = tc.get("function") if isinstance(tc, dict) else None
+            if not isinstance(fn, dict):
+                continue
+            name = fn.get("name") or ""
+            args = fn.get("arguments")
+            if isinstance(args, dict):
+                arg_str = json.dumps(args, ensure_ascii=False)
+            elif isinstance(args, str):
+                arg_str = args
+            else:
+                arg_str = "{}"
+            normalized.append({
+                "id": tc.get("id") or f"ollama_call_{idx}",
+                "name": name,
+                "arguments": arg_str,
+            })
+        return normalized
+
+    @staticmethod
+    def _fallback_parse_tool_call(text: str) -> list[dict]:
+        """当本地模型未触发原生 tool_calls 时，尝试解析文本中的 {"tool_call": ...} 块。"""
+        if not text:
+            return []
+        match = re.search(r"\{[\s\S]*\"tool_call\"\s*:\s*\{[\s\S]*\}\s*\}", text)
+        if not match:
+            return []
+        try:
+            payload = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return []
+        tc = payload.get("tool_call")
+        if not isinstance(tc, dict) or not tc.get("name"):
+            return []
+        args = tc.get("arguments") or {}
+        arg_str = json.dumps(args, ensure_ascii=False) if isinstance(args, dict) else str(args)
+        return [{"id": "ollama_fallback_0", "name": str(tc["name"]), "arguments": arg_str}]
+
+    def chat_with_tools(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        model_name: str | None = None,
+        temperature: float = 0.2,
+        top_p: float = 0.9,
+    ) -> dict:
+        """通过 Ollama /api/chat 调用工具，保持与 DeepSeekService 一致的返回结构。"""
+        model = model_name or settings.OLLAMA_MODEL
+        payload: dict = {
+            "model": model,
+            "messages": self._normalize_ollama_messages(messages),
+            "stream": False,
+            "options": self._build_options(temperature, top_p),
+        }
+        if tools:
+            payload["tools"] = tools
+
+        session = requests.Session()
+        session.trust_env = False
+        try:
+            response = session.post(f"{settings.OLLAMA_BASE_URL}/api/chat", json=payload, timeout=120)
+            if response.status_code != 200:
+                raise RuntimeError(f"Ollama调用失败：{response.status_code}，内容：{response.text}")
+            data = response.json()
+        finally:
+            session.close()
+
+        msg = data.get("message") or {}
+        raw_content = msg.get("content") or ""
+        reasoning, final_content = self._split_reasoning_and_answer(raw_text=raw_content, data=data)
+        tool_calls = self._normalize_tool_calls(msg.get("tool_calls"))
+        if tools and not tool_calls:
+            tool_calls = self._fallback_parse_tool_call(final_content)
+            if tool_calls:
+                final_content = ""
+        return {
+            "content": final_content,
+            "reasoning": reasoning,
+            "tool_calls": tool_calls,
+            "finish_reason": "tool_calls" if tool_calls else (data.get("done_reason") or "stop"),
+            "model_provider": "ollama",
+            "model_name": model,
+            "total_tokens": int(data.get("prompt_eval_count") or 0) + int(data.get("eval_count") or 0),
+        }
+
+    def chat_with_tools_stream(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        model_name: str | None = None,
+        temperature: float = 0.2,
+        top_p: float = 0.9,
+    ):
+        """Ollama /api/chat 流式工具调用，产出 reasoning / content 分片及最终 done 汇总。"""
+        model = model_name or settings.OLLAMA_MODEL
+        payload: dict = {
+            "model": model,
+            "messages": self._normalize_ollama_messages(messages),
+            "stream": True,
+            "options": self._build_options(temperature, top_p),
+        }
+        if tools:
+            payload["tools"] = tools
+
+        session = requests.Session()
+        session.trust_env = False
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        raw_tool_calls: list[dict] = []
+        prompt_tokens = 0
+        eval_tokens = 0
+        done_reason = "stop"
+        try:
+            with session.post(
+                f"{settings.OLLAMA_BASE_URL}/api/chat",
+                json=payload,
+                stream=True,
+                timeout=(10, 180),
+            ) as response:
+                if response.status_code != 200:
+                    raise RuntimeError(f"Ollama调用失败：{response.status_code}，内容：{response.text}")
+                for raw_line in response.iter_lines(decode_unicode=True):
+                    if not raw_line:
+                        continue
+                    data = json.loads(raw_line)
+                    msg = data.get("message") or {}
+                    thinking = msg.get("thinking") or data.get("thinking") or ""
+                    if thinking:
+                        reasoning_parts.append(thinking)
+                        yield {"reasoning": thinking}
+                    piece = msg.get("content") or ""
+                    if piece:
+                        content_parts.append(piece)
+                        yield {"content": piece}
+                    if msg.get("tool_calls"):
+                        raw_tool_calls.extend(msg["tool_calls"])
+                    if data.get("done"):
+                        prompt_tokens = int(data.get("prompt_eval_count") or 0)
+                        eval_tokens = int(data.get("eval_count") or 0)
+                        done_reason = data.get("done_reason") or "stop"
+                        break
+        finally:
+            session.close()
+
+        raw_content = "".join(content_parts)
+        reasoning, final_content = self._split_reasoning_and_answer(raw_text=raw_content, data={})
+        if not reasoning and reasoning_parts:
+            reasoning = "".join(reasoning_parts)
+        tool_calls = self._normalize_tool_calls(raw_tool_calls)
+        if tools and not tool_calls:
+            tool_calls = self._fallback_parse_tool_call(final_content)
+            if tool_calls:
+                final_content = ""
+        yield {
+            "done": True,
+            "content": final_content,
+            "reasoning": reasoning,
+            "tool_calls": tool_calls,
+            "finish_reason": "tool_calls" if tool_calls else done_reason,
             "model_provider": "ollama",
             "model_name": model,
             "total_tokens": prompt_tokens + eval_tokens,

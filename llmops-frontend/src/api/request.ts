@@ -46,6 +46,8 @@ export const http = {
     request.post<T, T>(url, data, config),
   put: <T>(url: string, data?: unknown, config?: AxiosRequestConfig) =>
     request.put<T, T>(url, data, config),
+  patch: <T>(url: string, data?: unknown, config?: AxiosRequestConfig) =>
+    request.patch<T, T>(url, data, config),
   delete: <T>(url: string, config?: AxiosRequestConfig) =>
     request.delete<T, T>(url, config),
 }

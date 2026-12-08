@@ -41,9 +41,20 @@ def _ensure_schema() -> None:
 
 
 def init_db():
+    import logging
     import app.models.prompt  # noqa: F401
     import app.models.knowledge  # noqa: F401
     import app.models.chat_log  # noqa: F401
     import app.models.conversation  # noqa: F401
+    import app.models.ops  # noqa: F401
+    from app.models.ops import seed_default_ops_data
+
     Base.metadata.create_all(bind=engine)
     _ensure_schema()
+    db = SessionLocal()
+    try:
+        seed_default_ops_data(db)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("初始化设备运维种子数据失败：%s", exc)
+    finally:
+        db.close()

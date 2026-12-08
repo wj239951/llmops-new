@@ -53,18 +53,18 @@
             const editingId = ref<number | null>(null)// 正在编辑的 Prompt ID
             const form = reactive({
                 name: '本地工业助手',
-            description: '面向工业 LLMOps 的本地 DeepSeek 助手',
+            description: '面向工业 LLMOps 的本地 Ollama 助手',
             system_prompt: '你是工业 LLMOps 平台中的专业 AI Agent，请结合工程实践回答。',
             model_provider: 'ollama',
-            model_name: 'deepseek-r1:7b'
+            model_name: 'qwen3:4b'
 
             })
             const modelOptions = computed(() =>
     form.model_provider === 'ollama'
-        ? ['deepseek-r1:7b']
+        ? ['qwen3:4b', 'qwen2.5:3b', 'qwen3:1.7b', 'deepseek-r1:7b']
         : ['deepseek-chat', 'deepseek-reasoner']
 )
-            watch(() => form.model_provider, (value) => { form.model_name = value === 'ollama' ? 'deepseek-r1:7b' : 'deepseek-chat' })
+            watch(() => form.model_provider, (value) => { form.model_name = value === 'ollama' ? 'qwen3:4b' : 'deepseek-chat' })
             async function load() { rows.value = await listPrompts() }
             async function save() { 
                 if (editingId.value) { // 修改
@@ -78,7 +78,7 @@
                 form.description = ''
                 form.system_prompt = ''
                 form.model_provider = 'ollama'
-                form.model_name = 'deepseek-r1:7b'
+                form.model_name = 'qwen3:4b'
              }
             async function editRow(row: Prompt) {
               Object.assign(form, row)      // 把这一行的数据拷进 form

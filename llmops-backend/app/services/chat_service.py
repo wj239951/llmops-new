@@ -380,7 +380,7 @@ class ChatService:
     @staticmethod
     def _thought_text(provider: str) -> str:
         if provider == "ollama":
-            return "已调用本地 Ollama 模型 deepseek-r1:7b，并完成 Prompt/RAG/会话记忆/日志流程。"
+            return f"已调用本地 Ollama 模型 {settings.OLLAMA_MODEL}，并完成 Prompt/RAG/会话记忆/日志流程。"
         return "已调用 DeepSeek 云端 API 模式，并完成 Prompt/RAG/会话记忆/日志流程。"
 
     def _save_success_log(self, db: Session, req: ChatRequest, ctx: dict, answer: str,

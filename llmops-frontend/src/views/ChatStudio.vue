@@ -22,7 +22,7 @@ Token统计
       <el-form label-width="140px" style="margin-top: 18px">
         <el-form-item label="模型提供商">
           <el-select v-model="form.model_provider" style="width: 300px">
-          <el-option label="本地 DeepSeek-R1:7b / Ollama" value="ollama" />
+          <el-option label="本地 Ollama（qwen3:4b 等）" value="ollama" />
           <el-option label="DeepSeek 云端 API" value="deepseek" />
         </el-select>
         </el-form-item>
@@ -44,11 +44,31 @@ Token统计
             </el-select>
            </el-form-item>
 
+           <el-form-item label="Agent 模式">
+            <el-switch v-model="form.use_agent" />
+            <span class="rerank-hint">
+              多步工具编排（RAG 检索 / 设备台账 / 备件库存 / 计算器 / 工单审批）
+            </span>
+           </el-form-item>
+           <el-form-item v-if="form.use_agent && agentTools.length" label="可用工具">
+            <div class="agent-tools-bar">
+              <el-tag
+                v-for="t in agentTools"
+                :key="t.name"
+                size="small"
+                :type="t.requires_approval ? 'warning' : 'info'"
+                style="margin-right: 6px; margin-bottom: 4px"
+              >
+                {{ t.name }}{{ t.requires_approval ? '（需审批）' : '' }}
+              </el-tag>
+            </div>
+           </el-form-item>
+
            <el-form-item label="启用 RAG">
-            <el-switch v-model="form.use_rag" />
+            <el-switch v-model="form.use_rag" :disabled="form.use_agent" />
            </el-form-item>
            <el-form-item label="启用精排">
-            <el-switch v-model="form.use_rerank" :disabled="!form.use_rag" />
+            <el-switch v-model="form.use_rerank" :disabled="!form.use_rag && !form.use_agent" />
             <span class="rerank-hint">
               服务端精排：{{ serverRerankEnabled ? '可用' : '不可用（请求后会自动回退向量余弦）' }}
             </span>
@@ -121,6 +141,47 @@ Token统计
              style="margin-top: 12px"
            />
           </el-form>
+         </div>
+         <div class="card" v-if="pendingApproval">
+            <h3>高危操作审批（Human-in-the-Loop）</h3>
+            <el-alert
+              :title="`Agent 请求执行写操作「${pendingApproval.tool_name}」：${pendingApproval.reason}`"
+              type="warning"
+              :closable="false"
+              show-icon
+              style="margin-bottom: 12px"
+            />
+            <el-form label-width="100px">
+              <el-form-item label="执行参数">
+                <el-input v-model="approvalArgsText" type="textarea" :rows="6" />
+              </el-form-item>
+              <el-form-item label="审批备注">
+                <el-input v-model="approvalComment" placeholder="可选：填写批准或拒绝原因" />
+              </el-form-item>
+              <el-form-item>
+                <el-button type="primary" :loading="approvalSubmitting" @click="handleApproval(true)">
+                  批准执行
+                </el-button>
+                <el-button type="danger" plain :loading="approvalSubmitting" @click="handleApproval(false)">
+                  拒绝
+                </el-button>
+              </el-form-item>
+            </el-form>
+         </div>
+         <div class="card" v-if="agentSteps.length">
+            <h3>Agent 执行轨迹（{{ agentRunId ? 'run=' + agentRunId.slice(0, 8) : '' }}）</h3>
+            <div v-for="(st, idx) in agentSteps" :key="idx" class="agent-step-item">
+              <div class="agent-step-head">
+                <strong>Step {{ st.step }} · {{ st.tool_name }}</strong>
+                <el-tag size="small" :type="agentStepTagType(st.status)" style="margin-left: 8px">
+                  {{ st.status }}
+                </el-tag>
+                <span v-if="st.latency_ms" class="source-score">{{ st.latency_ms }}ms</span>
+              </div>
+              <div class="agent-step-body">参数：<code>{{ JSON.stringify(st.arguments) }}</code></div>
+              <div v-if="st.result_preview" class="agent-step-body">结果：{{ st.result_preview }}</div>
+              <div v-if="st.error" class="agent-step-err">错误：{{ st.error }}</div>
+            </div>
          </div>
          <div class="card" v-if="messages.length">
             <h3>历史消息</h3>
@@ -246,8 +307,23 @@ style="margin-top: 10px"
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { ChatMessage, ChatRequestPayload, CleanInfo, Conversation, ImageInfo, PhaseTimings, Prompt, RagStatus, Source } from '../types'
+import type {
+  AgentPendingApproval,
+  AgentRunPayload,
+  AgentStepItem,
+  AgentToolInfo,
+  ChatMessage,
+  ChatRequestPayload,
+  CleanInfo,
+  Conversation,
+  ImageInfo,
+  PhaseTimings,
+  Prompt,
+  RagStatus,
+  Source,
+} from '../types'
 import { getChatOptions, sendChat, sendChatStream } from '../api/chat'
+import { approveAgentRunStream, listAgentTools, runAgent, runAgentStream } from '../api/agent'
 import { listPrompts } from '../api/prompt'
 import { listConversations, createConversation, getMessages, deleteConversation } from '../api/conversations'
 
@@ -305,12 +381,20 @@ const streamPhase = ref('正在准备…')
 const imageBase64 = ref('')
 const imageName = ref('')
 const imageInfo = ref<ImageInfo | null>(null)
+const agentTools = ref<AgentToolInfo[]>([])
+const agentSteps = ref<AgentStepItem[]>([])
+const agentRunId = ref('')
+const pendingApproval = ref<AgentPendingApproval | null>(null)
+const approvalArgsText = ref('')
+const approvalComment = ref('')
+const approvalSubmitting = ref(false)
 
 const form = reactive({
   query: '请介绍一下你自己',
   prompt_id: undefined as number | undefined,
   model_provider: 'deepseek',
   model_name: 'deepseek-chat',
+  use_agent: false,
   use_rag: true,
   use_rerank: false,
   use_clean: false,
@@ -320,13 +404,13 @@ const form = reactive({
 })
 const modelOptions = computed(() =>
   form.model_provider === 'ollama'
-    ? ['deepseek-r1:7b']
+    ? ['qwen3:4b', 'qwen2.5:3b', 'qwen3:1.7b', 'deepseek-r1:7b']
     : ['deepseek-chat', 'deepseek-reasoner']
 )
 watch(
     () => form.model_provider,
     (value) => {
-      form.model_name = value === 'ollama' ? 'deepseek-r1:7b' : 'deepseek-chat'
+      form.model_name = value === 'ollama' ? 'qwen3:4b' : 'deepseek-chat'
     }
 )
 function isHttpSource(source: string | null | undefined): boolean {
@@ -410,6 +494,7 @@ async function newConversation() {
   rerankRequested.value = false
   rerankAvailable.value = null
   cleanInfo.value = null
+  resetAgentState()
 }
 async function switchConversation() {
   if (!form.conversation_id) {
@@ -439,7 +524,243 @@ async function deleteCurrentConversation() {
   rerankRequested.value = false
   rerankAvailable.value = null
   cleanInfo.value = null
+  resetAgentState()
   await loadConversations()
+}
+function resetAgentState() {
+  agentSteps.value = []
+  agentRunId.value = ''
+  pendingApproval.value = null
+  approvalArgsText.value = ''
+  approvalComment.value = ''
+}
+function agentStepTagType(status: string): 'success' | 'warning' | 'danger' | 'info' {
+  if (status === 'ok') return 'success'
+  if (status === 'awaiting_approval') return 'warning'
+  if (status === 'error' || status === 'validation_error' || status === 'rejected' || status === 'guardrail') return 'danger'
+  return 'info'
+}
+function previewJson(val: unknown): string {
+  const s = JSON.stringify(val ?? {})
+  return s.length <= 220 ? s : `${s.slice(0, 220)}...`
+}
+async function loadAgentTools() {
+  try {
+    agentTools.value = await listAgentTools()
+  } catch {
+    agentTools.value = []
+  }
+}
+async function submitAgent() {
+  const ctrl = new AbortController()
+  controller.value = ctrl
+  const payload: AgentRunPayload = {
+    query: form.query,
+    conversation_id: form.conversation_id || null,
+    memory_enabled: form.memory_enabled,
+    model_provider: form.model_provider,
+    model_name: form.model_name,
+    use_rerank: form.use_rerank,
+    use_clean: form.use_clean,
+    image_base64: imageBase64.value || null,
+    require_approval: true,
+  }
+
+  let hasSubstantive = false
+  let doneReceived = false
+  let streamBusinessError = false
+
+  try {
+    try {
+      await runAgentStream(
+        payload,
+        {
+          onStatus(phase) {
+            streamPhase.value = phase === 'preparing' ? 'Agent 准备上下文…' : `Agent 阶段：${phase}`
+          },
+          onMeta(m) {
+            if (m.run_id) agentRunId.value = m.run_id
+            if (m.conversation_id) form.conversation_id = m.conversation_id
+            meta.value = `${m.model_provider ?? form.model_provider} / ${m.model_name ?? form.model_name}`
+          },
+          onStep(s) {
+            streamPhase.value = `Agent 第 ${s.step}/${s.max_steps} 步（${s.phase}）…`
+          },
+          onToolCall(ev) {
+            hasSubstantive = true
+            agentSteps.value.push({
+              step: ev.step,
+              tool_name: ev.name,
+              arguments: typeof ev.arguments === 'object' && ev.arguments !== null ? (ev.arguments as Record<string, unknown>) : { raw: ev.arguments },
+              status: 'running',
+              latency_ms: 0,
+              result_preview: '',
+            })
+          },
+          onToolResult(ev) {
+            hasSubstantive = true
+            const target = [...agentSteps.value].reverse().find((s) => s.tool_name === ev.name && s.step === ev.step)
+            if (target) {
+              target.status = ev.status
+              target.latency_ms = ev.latency_ms
+              target.result_preview = previewJson(ev.result)
+            }
+          },
+          onApprovalRequired(pending) {
+            hasSubstantive = true
+            pendingApproval.value = pending
+            approvalArgsText.value = JSON.stringify(pending.arguments, null, 2)
+            approvalComment.value = ''
+            agentSteps.value.push({
+              step: pending.step,
+              tool_name: pending.tool_name,
+              arguments: pending.arguments,
+              status: 'awaiting_approval',
+              latency_ms: 0,
+              result_preview: '等待人工审批确认',
+            })
+          },
+          onReasoning(delta) {
+            hasSubstantive = true
+            reasoning.value += delta
+          },
+          onDelta(content) {
+            hasSubstantive = true
+            answer.value += content
+          },
+          onDone(d) {
+            doneReceived = true
+            agentRunId.value = d.run_id
+            if (d.conversation_id) form.conversation_id = d.conversation_id
+            agentSteps.value = d.steps ?? agentSteps.value
+            sources.value = d.sources ?? []
+            ragStatus.value = d.rag_status ?? 'off'
+            if (d.pending_approval) {
+              pendingApproval.value = d.pending_approval
+              approvalArgsText.value = JSON.stringify(d.pending_approval.arguments, null, 2)
+              streamPhase.value = '等待人工审批确认…'
+            } else {
+              pendingApproval.value = null
+              answer.value = d.answer
+              reasoning.value = d.reasoning ?? reasoning.value
+              thought.value = `Agent 已完成（状态：${d.status}，共 ${d.steps?.length ?? 0} 次工具调用）`
+              meta.value = `${d.model_provider} / ${d.model_name} / tokens=${d.total_tokens} / ${d.latency_ms}ms`
+            }
+          },
+          onError(msg) {
+            streamBusinessError = true
+            ElMessage.error(msg || 'Agent 流式运行失败')
+          },
+        },
+        ctrl.signal,
+      )
+    } catch (err) {
+      if (ctrl.signal.aborted) throw err
+      if (hasSubstantive) {
+        ElMessage.error(err instanceof Error ? err.message : 'Agent 流式请求失败')
+      }
+    }
+
+    if (!doneReceived && !streamBusinessError && !hasSubstantive && !ctrl.signal.aborted) {
+      const res = await runAgent(payload, ctrl.signal)
+      agentRunId.value = res.run_id
+      agentSteps.value = res.steps ?? []
+      sources.value = res.sources ?? []
+      ragStatus.value = res.rag_status ?? 'off'
+      if (res.pending_approval) {
+        pendingApproval.value = res.pending_approval
+        approvalArgsText.value = JSON.stringify(res.pending_approval.arguments, null, 2)
+      } else {
+        answer.value = res.answer
+        reasoning.value = res.reasoning ?? ''
+        thought.value = `Agent 已完成（状态：${res.status}）`
+        meta.value = `${res.model_provider} / ${res.model_name} / tokens=${res.total_tokens} / ${res.latency_ms}ms`
+      }
+    }
+
+    if (!pendingApproval.value) {
+      await loadConversations()
+      if (form.conversation_id) await switchConversation()
+    }
+  } catch {
+    if (ctrl.signal.aborted && !hasSubstantive) {
+      answer.value = '已取消'
+    }
+  } finally {
+    loading.value = false
+    if (!pendingApproval.value) streamPhase.value = ''
+    controller.value = null
+  }
+}
+async function handleApproval(approved: boolean) {
+  if (!pendingApproval.value) return
+  let modifiedArgs: Record<string, unknown> | undefined
+  if (approved && approvalArgsText.value.trim()) {
+    try {
+      modifiedArgs = JSON.parse(approvalArgsText.value) as Record<string, unknown>
+    } catch {
+      ElMessage.error('执行参数不是合法 JSON，请检查后重试')
+      return
+    }
+  }
+  const runId = pendingApproval.value.run_id
+  approvalSubmitting.value = true
+  streamPhase.value = approved ? '已批准，正在继续执行…' : '已拒绝，正在通知 Agent…'
+  try {
+    await approveAgentRunStream(
+      runId,
+      { approved, modified_args: modifiedArgs, comment: approvalComment.value || undefined },
+      {
+        onStep(s) {
+          streamPhase.value = `Agent 第 ${s.step}/${s.max_steps} 步（${s.phase}）…`
+        },
+        onToolCall(ev) {
+          agentSteps.value.push({
+            step: ev.step,
+            tool_name: ev.name,
+            arguments: typeof ev.arguments === 'object' && ev.arguments !== null ? (ev.arguments as Record<string, unknown>) : { raw: ev.arguments },
+            status: 'running',
+            latency_ms: 0,
+            result_preview: '',
+          })
+        },
+        onToolResult(ev) {
+          const target = [...agentSteps.value].reverse().find((s) => s.tool_name === ev.name && s.step === ev.step)
+          if (target) {
+            target.status = ev.status
+            target.latency_ms = ev.latency_ms
+            target.result_preview = previewJson(ev.result)
+          }
+        },
+        onReasoning(delta) {
+          reasoning.value += delta
+        },
+        onDelta(content) {
+          answer.value += content
+        },
+        onDone(d) {
+          pendingApproval.value = null
+          agentSteps.value = d.steps ?? agentSteps.value
+          sources.value = d.sources ?? []
+          ragStatus.value = d.rag_status ?? 'off'
+          answer.value = d.answer
+          reasoning.value = d.reasoning ?? reasoning.value
+          thought.value = `Agent 已完成（状态：${d.status}，共 ${d.steps?.length ?? 0} 次工具调用）`
+          meta.value = `${d.model_provider} / ${d.model_name} / tokens=${d.total_tokens} / ${d.latency_ms}ms`
+        },
+        onError(msg) {
+          ElMessage.error(msg || '审批恢复失败')
+        },
+      },
+    )
+    await loadConversations()
+    if (form.conversation_id) await switchConversation()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '审批恢复请求失败')
+  } finally {
+    approvalSubmitting.value = false
+    streamPhase.value = ''
+  }
 }
 async function submit() {
   loading.value = true
@@ -456,6 +777,11 @@ async function submit() {
   rerankRequested.value = false
   rerankAvailable.value = null
   cleanInfo.value = null
+  resetAgentState()
+  if (form.use_agent) {
+    await submitAgent()
+    return
+  }
   const ctrl = new AbortController()
   // RAG 关闭时精排无意义，显式传 null 表示"本次不干预，跟随服务端"
   const payload: ChatRequestPayload = {
@@ -600,7 +926,7 @@ function clearImage() {
 function cancel() {
   controller.value?.abort()
 }
-onMounted(() => { loadPrompts(); loadConversations(); loadChatOptions() })
+onMounted(() => { loadPrompts(); loadConversations(); loadChatOptions(); loadAgentTools() })
 </script>
 
 <style scoped>
@@ -669,5 +995,33 @@ onMounted(() => { loadPrompts(); loadConversations(); loadChatOptions() })
 .message-assistant {
   color: #555;
   white-space: pre-wrap;
+}
+.agent-tools-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.agent-step-item {
+  padding: 10px 12px;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  background: #fafafa;
+}
+.agent-step-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.agent-step-body {
+  font-size: 13px;
+  color: #606266;
+  margin-top: 2px;
+  word-break: break-all;
+}
+.agent-step-err {
+  font-size: 13px;
+  color: #f56c6c;
+  margin-top: 2px;
 }
 </style>

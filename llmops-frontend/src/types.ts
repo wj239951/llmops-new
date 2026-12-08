@@ -16,6 +16,30 @@ export interface Prompt {
   updated_at: string
 }
 
+/** Agent 运行列表摘要（对应 GET /api/agent/runs） */
+export interface AgentRunSummary {
+  run_id: string
+  conversation_id: string | null
+  user_query: string
+  status: string
+  model_provider: string
+  model_name: string
+  step_count: number
+  span_count: number
+  total_tokens: number
+  latency_ms: number
+  tools_used: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface AgentRunListResponse {
+  items: AgentRunSummary[]
+  total: number
+  page: number
+  page_size: number
+}
+
 /** 新建/修改 Prompt 的入参（对应 PromptCreate / PromptUpdate） */
 export interface PromptPayload {
   name?: string
@@ -199,6 +223,8 @@ export interface ChatOptions {
   clean_fallback: string
   /** 服务端是否允许请求级「精细清洗」（false 时按钮隐藏） */
   clean_model_allowed?: boolean
+  /** 服务端是否启用多步工具 Agent */
+  agent_enabled?: boolean
 }
 
 /** 会话（对应 Conversation） */
@@ -207,6 +233,30 @@ export interface Conversation {
   title: string
   created_at: string
   updated_at: string
+}
+
+/** Agent 运行列表摘要（对应 GET /api/agent/runs） */
+export interface AgentRunSummary {
+  run_id: string
+  conversation_id: string | null
+  user_query: string
+  status: string
+  model_provider: string
+  model_name: string
+  step_count: number
+  span_count: number
+  total_tokens: number
+  latency_ms: number
+  tools_used: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface AgentRunListResponse {
+  items: AgentRunSummary[]
+  total: number
+  page: number
+  page_size: number
 }
 
 /** 会话内的一条消息（getMessages 返回项） */
@@ -257,4 +307,128 @@ export interface LogQueryParams {
   page?: number
   page_size?: number
   status?: string
+}
+
+/** Agent 工具定义（对应 GET /api/agent/tools） */
+export interface AgentToolInfo {
+  name: string
+  description: string
+  category: string
+  requires_approval: boolean
+  source?: string
+  parameters: Record<string, unknown>
+}
+
+/** Agent 单步执行记录 */
+export interface AgentStepItem {
+  step: number
+  tool_name: string
+  arguments: Record<string, unknown>
+  status: string
+  latency_ms: number
+  result_preview: string
+  error?: string | null
+}
+
+/** 待人工审批的高危工具调用 */
+export interface AgentPendingApproval {
+  run_id: string
+  step: number
+  tool_call_id: string
+  tool_name: string
+  arguments: Record<string, unknown>
+  reason: string
+}
+
+/** Agent 运行请求 */
+export interface AgentRunPayload {
+  query: string
+  conversation_id?: string | null
+  memory_enabled?: boolean
+  model_provider?: string | null
+  model_name?: string | null
+  temperature?: number
+  top_p?: number
+  use_rerank?: boolean | null
+  use_clean?: boolean | null
+  image_base64?: string | null
+  max_steps?: number | null
+  require_approval?: boolean
+}
+
+/** Agent 运行响应（同步 / 流式 done 汇总） */
+export interface AgentRunResponse {
+  run_id: string
+  status: 'completed' | 'awaiting_approval' | 'rejected' | 'failed'
+  answer: string
+  reasoning: string | null
+  model_provider: string
+  model_name: string
+  total_tokens: number
+  latency_ms: number
+  conversation_id: string | null
+  rag_status: RagStatus
+  sources: Source[]
+  steps: AgentStepItem[]
+  pending_approval: AgentPendingApproval | null
+  clean?: CleanInfo | null
+  image?: ImageInfo | null
+}
+
+export type AgentStreamDone = AgentRunResponse
+
+/** Agent 轨迹 Span（对应 GET /api/agent/runs/:runId/traces） */
+export interface AgentTraceSpan {
+  id: number
+  run_id: string
+  conversation_id: string | null
+  step_index: number
+  span_type: string
+  name: string
+  input_json: Record<string, unknown> | null
+  output_json: Record<string, unknown> | null
+  status: string
+  latency_ms: number
+  tokens: number
+  created_at: string
+}
+
+/** 工业设备检修工单 */
+export interface WorkOrderItem {
+  id: number
+  order_no: string
+  equipment_code: string
+  fault_code: string | null
+  title: string
+  description: string
+  priority: string
+  status: string
+  requested_by: string
+  approved_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** Agent 运行列表摘要（对应 GET /api/agent/runs） */
+export interface AgentRunSummary {
+  run_id: string
+  conversation_id: string | null
+  user_query: string
+  status: string
+  model_provider: string
+  model_name: string
+  step_count: number
+  span_count: number
+  total_tokens: number
+  latency_ms: number
+  tools_used: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface AgentRunListResponse {
+  items: AgentRunSummary[]
+  total: number
+  page: number
+  page_size: number
 }

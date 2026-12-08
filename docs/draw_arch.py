@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""项目架构图 v4：纵向顺序布局，band 高度由内容决定，箭头走固定竖向通道。"""
-import os
+"""项目架构图 v5：经典 RAG + 工业运维 Agent 双轨架构（带 HITL 审批、MCP 与 120 题评测）。"""
+from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
@@ -10,262 +10,258 @@ from matplotlib.patches import FancyBboxPatch, FancyArrowPatch
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
-W = 134
+W = 140
 COL = {
-    "fe": ("#E8F1FB", "#4A78B5"), "api": ("#EAF5EC", "#3F8A55"),
-    "orc": ("#FFF4E5", "#C4832B"), "rag": ("#F3ECFA", "#7A54B0"),
-    "data": ("#EAF6F8", "#2E8A9A"), "ext": ("#FBE9E9", "#B4514F"),
-    "mod": ("#F0F0F0", "#6B6B6B"),
+    "fe": ("#E8F1FB", "#4A78B5"),
+    "api": ("#EAF5EC", "#3F8A55"),
+    "orc": ("#FFF4E5", "#C4832B"),
+    "agent": ("#FFF0E0", "#D46B08"),
+    "rag": ("#F3ECFA", "#7A54B0"),
+    "data": ("#EAF6F8", "#2E8A9A"),
+    "ext": ("#FBE9E9", "#B4514F"),
 }
-TITLE_H, LINE_H, PAD_TOP, PAD_BOT = 4.2, 2.7, 3.0, 2.4
+TITLE_H, LINE_H, PAD_TOP, PAD_BOT = 3.8, 2.5, 2.4, 2.0
 
 
-def box_h(n):
+def box_h(n: int) -> float:
     return PAD_TOP + TITLE_H + n * LINE_H + PAD_BOT
 
 
-fig_h = 30
-fig, ax = plt.subplots(figsize=(18.4, fig_h), dpi=100)
-ax.axis("off")
+def render() -> Path:
+    fig, ax = plt.subplots(figsize=(20, 29), dpi=110)
+    ax.axis("off")
 
-state = {"y": 10.0}
+    state = {"y": 11.5, "max_bottom": 11.5}
+    coords: dict[str, tuple[float, float, float, float]] = {}
+
+    def band(label: str, sub: str = "") -> float:
+        y = state["y"]
+        state["band_start"] = y
+        ax.text(3.0, y + 3.0, label, fontsize=13.5, fontweight="bold", color="#222222", va="center")
+        if sub:
+            ax.text(W - 3.0, y + 3.0, sub, fontsize=9.2, color="#7a7a7a", va="center", ha="right")
+        state["max_bottom"] = y + 7.2
+        return y + 7.2
+
+    def close_band(extra_pad: float = 3.6) -> float:
+        bottom = state["max_bottom"]
+        ax.add_patch(
+            FancyBboxPatch(
+                (1.5, state["band_start"]),
+                W - 3.0,
+                bottom + extra_pad - state["band_start"],
+                boxstyle="round,pad=0,rounding_size=1.0",
+                linewidth=0.8,
+                edgecolor="#E6E8EC",
+                facecolor="#F7F8FA",
+                zorder=0,
+            )
+        )
+        state["y"] = bottom + extra_pad + 4.8
+        return bottom + extra_pad
+
+    def box(name: str, x: float, y: float, w: float, title: str, lines: list[str], key: str, fs: float = 11.0, lfs: float = 8.9) -> float:
+        fill, edge = COL[key]
+        h = box_h(len(lines))
+        ax.add_patch(
+            FancyBboxPatch(
+                (x, y), w, h,
+                boxstyle="round,pad=0,rounding_size=0.8",
+                linewidth=1.4, edgecolor=edge, facecolor=fill, zorder=2,
+            )
+        )
+        ax.text(x + w / 2, y + PAD_TOP + TITLE_H * 0.42, title, ha="center", va="center",
+                fontsize=fs, fontweight="bold", color="#1a1a1a", zorder=3)
+        for i, line in enumerate(lines):
+            ax.text(x + w / 2, y + PAD_TOP + TITLE_H + i * LINE_H + 0.5, line,
+                    ha="center", va="center", fontsize=lfs, color="#404040", zorder=3)
+        coords[name] = (x, y, w, h)
+        state["max_bottom"] = max(state["max_bottom"], y + h)
+        return y + h
+
+    def arrow(x0: float, y0: float, x1: float, y1: float, text: str = "", color: str = "#555555",
+              ls: str = "-", lw: float = 1.4, dx: float = 1.0, dy: float = 0.0) -> None:
+        ax.add_patch(
+            FancyArrowPatch(
+                (x0, y0), (x1, y1),
+                arrowstyle="-|>", mutation_scale=14,
+                linewidth=lw, color=color, linestyle=ls,
+                shrinkA=1, shrinkB=1, zorder=4,
+            )
+        )
+        if text:
+            ax.text((x0 + x1) / 2 + dx, (y0 + y1) / 2 + dy, text,
+                    fontsize=8.4, color="#555555", ha="left", va="center", zorder=5,
+                    bbox=dict(boxstyle="round,pad=0.18", facecolor="white", edgecolor="none", alpha=0.85))
+
+    # ───────── 标题 ─────────
+    ax.text(W / 2, 4.0, "工业 LLMOps 与运维 Agent 平台 · 整体架构", ha="center", va="center",
+            fontsize=23, fontweight="bold", color="#141414")
+    ax.text(W / 2, 8.2, "Vue3 前端 ｜ FastAPI 双轨接入 ｜ ChatService RAG + AgentRuntime ReAct ｜ HITL 审批 + MCP ｜ MySQL 9 表 + Chroma",
+            ha="center", va="center", fontsize=10.6, color="#666666")
+
+    # ───────── ① 用户与前端 ─────────
+    y = band("① 用户与前端", "Vue3 + TypeScript + Element Plus + Vite ｜ SSE 增量渲染")
+    box("fe_chat", 4, y, 40, "Chat Studio（双模式对话）",
+        ["经典 RAG / 运维 Agent 模式切换", "图片 OCR + 精排开关 + 溯源展示", "工具轨迹折叠 + HITL 审批确认卡片"], "fe")
+    box("fe_prompt", 46, y, 24, "Prompt 编排",
+        ["系统提示词模板", "Provider / Model / 温度", "动态模型列表探测"], "fe")
+    box("fe_kb", 72, y, 26, "知识库管理",
+        ["文档 CRUD 与批量入库", "PDF/MD/TXT/PY 解析切块", "Chroma 同步与删改校验"], "fe")
+    box("fe_logs", 100, y, 36, "运行日志与可观测（3 标签页）",
+        ["1) 调用日志：耗时 / Token / 状态", "2) Agent Trace：按 Run 查 Span 链路", "3) 工单台账：审批后状态流转闭环"], "fe")
+    close_band()
+
+    # ───────── ② API 接入层 ─────────
+    y = band("② 接入层（FastAPI :8000）", "Bearer 口令鉴权 ｜ CORS ｜ SSE 关闭代理缓冲")
+    box("api_chat", 4, y, 32, "对话与探测接口",
+        ["POST /api/chat 及 /stream", "GET /api/chat/options"], "api", fs=10.6)
+    box("api_agent", 38, y, 32, "Agent 运行接口",
+        ["POST /api/agent/run 及 /stream", "GET /api/agent/tools（含 MCP）"], "api", fs=10.6)
+    box("api_hitl", 72, y, 32, "HITL 审批与 Trace 接口",
+        ["POST /agent/runs/{id}/approve(/stream)", "GET /agent/runs 与 /traces"], "api", fs=10.6)
+    box("api_res", 106, y, 30, "资源与工单接口",
+        ["prompts / knowledge / conversations / logs", "GET 与 PATCH /agent/work-orders"], "api", fs=10.4, lfs=8.4)
+    close_band()
+
+    # ───────── ③ 双轨编排层 ─────────
+    y = band("③ 双轨编排层（ChatService ｜ AgentRuntime）", "经典固定流水线 RAG 与多步自主 ReAct Agent 并行")
+    # 左分组框：ChatService
+    grp_h = 2 * box_h(3) + 12.0
+    ax.add_patch(FancyBboxPatch((3.5, y), 64.0, grp_h, boxstyle="round,pad=0,rounding_size=0.9",
+                                linewidth=1.2, edgecolor="#D99B4E", facecolor="#FFFBF4", zorder=1))
+    ax.text(5.5, y + 2.5, "ChatService · 经典单轮 RAG 编排", fontsize=11.0, fontweight="bold", color="#9C6018", zorder=2)
+
+    r1_y = y + 5.2
+    b1 = box("cs_prep", 5.5, r1_y, 29, "1 输入清洗与 OCR",
+             ["rule 规则 / 0.8B 清洗模型", "RapidOCR 图片文字提取", "会话记忆 + 术语归一/改写"], "orc", fs=10.2, lfs=8.5)
+    box("cs_ret", 36.5, r1_y, 29, "2 混合检索与门控",
+        ["dense + BM25 + RRF(k=60)", "可选 bge-reranker 精排", "hit / weak_hit / no_hit"], "orc", fs=10.2, lfs=8.5)
+    r2_y = b1 + 3.2
+    box("cs_gen", 5.5, r2_y, 29, "3 Grounded 生成",
+        ["文档级去重 Top-3 注入", "无命中短路话术", "DeepSeek / Ollama 流式"], "orc", fs=10.2, lfs=8.5)
+    box("cs_chk", 36.5, r2_y, 29, "4 数字校验与落库",
+        ["数字级别 grounding 核验", "写 chat_logs / messages", "返回 timings 与 sources"], "orc", fs=10.2, lfs=8.5)
+
+    # 右分组框：AgentRuntime
+    ax.add_patch(FancyBboxPatch((70.5, y), 66.0, grp_h, boxstyle="round,pad=0,rounding_size=0.9",
+                                linewidth=1.2, edgecolor="#D46B08", facecolor="#FFF7EE", zorder=1))
+    ax.text(72.5, y + 2.5, "AgentRuntime · ReAct 多步编排与 HITL 审批", fontsize=11.0, fontweight="bold", color="#AD4E00", zorder=2)
+
+    box("ag_loop", 72.5, r1_y, 30, "1 原生 tool_calls 循环",
+        ["最多 max_steps=6 步决策", "流式增量工具参数拼装", "Token 预算与步数护栏"], "agent", fs=10.2, lfs=8.5)
+    box("ag_guard", 104.5, r1_y, 30, "2 校验与防循环护栏",
+        ["Pydantic Args 严格校验", "重复同参拦截 warning/stop", "Agentic RAG 改写重试"], "agent", fs=10.2, lfs=8.5)
+    box("ag_hitl", 72.5, r2_y, 30, "3 写操作 Checkpoint 审批",
+        ["高危写操作挂起等待确认", "序列化保存至 MySQL", "支持批准 / 改参 / 驳回恢复"], "agent", fs=10.2, lfs=8.5)
+    box("ag_trace", 104.5, r2_y, 30, "4 全链路 Trace 观测",
+        ["记录 llm/tool/guardrail/approval", "统计步级耗时与 Tokens", "终态写入 chat_logs & traces"], "agent", fs=10.2, lfs=8.5)
+    state["max_bottom"] = max(state["max_bottom"], y + grp_h)
+    close_band()
+
+    # ───────── ④ 检索与工具层 ─────────
+    y = band("④ 检索与工具层（RAGService + ToolRegistry + MCP）", "检索既服务于对话直出，也作为 Agent 可改写重试工具")
+    box("tool_rag", 4, y, 42, "RAGService（混合检索 + 精排）",
+        ["Chroma 余弦（bge-m3 1024维）+ jieba BM25", "RRF 融合 + 云端/本地 bge-reranker 精排", "阈值过滤 + exact 型号/报警码保底召回"], "rag", fs=10.6)
+    box("tool_builtin", 48, y, 50, "ToolRegistry · 5 大内置运维工具",
+        ["只读：search_knowledge_base / query_equipment_status / check_spare_parts", "计算：calculate_maintenance_metric（安全 AST 表达式/工时/越界）", "高危写（需 HITL）：create_work_order（创建运维检修工单）"], "rag", fs=10.6, lfs=8.6)
+    box("tool_mcp", 100, y, 36, "MCP 扩展通道（可选挂载）",
+        ["MCPStdioClient <-> ops_mcp_server.py", "暴露设备预警与低库存巡检工具", "未启用或异常时自动安全降级"], "rag", fs=10.6)
+    close_band()
+
+    # ───────── ⑤ 数据存储与评测资产 ─────────
+    y = band("⑤ 数据存储与评测基准", "MySQL 9 张业务/观测表 + Chroma 向量库 + 三档自动化评测")
+    box("db_mysql", 4, y, 38, "MySQL 8（9 张表）",
+        ["基础 4 表：prompts / knowledge_docs / conversations / logs", "运维 3 表：ops_equipment / ops_spare_parts / ops_work_orders", "观测 2 表：agent_checkpoints / agent_traces"], "data", fs=10.6, lfs=8.5)
+    box("db_chroma", 44, y, 28, "Chroma 向量库",
+        ["cosine 空间（knowledge_bge_m3）", "doc_id 与 MySQL 增删同步", "本地持久化 chroma_db/"], "data", fs=10.6, lfs=8.6)
+    box("db_files", 74, y, 26, "多格式文档入库",
+        ["TXT / MD / PDF / PY / JSON", "中文标点切块 + 标题元数据", "支持孤儿向量审计"], "data", fs=10.6, lfs=8.6)
+    box("db_eval", 102, y, 34, "评测基准（eval/）",
+        ["检索 183 题 + E2E 拒答 30 题", "Agent 120 题（8 大题型全覆盖）", "断点续跑 + 三模型对比报告"], "data", fs=10.6, lfs=8.6)
+    close_band()
+
+    # ───────── ⑥ 外部服务与模型资产 ─────────
+    y = band("⑥ 外部服务与模型资产", "云端 API 与本地 GPU 推理灵活切换")
+    box("ext_ds", 4, y, 32, "DeepSeek 云端 API",
+        ["deepseek-chat（原生 tool_calls）", "120 题 Agent 评测 96.67%"], "ext", fs=10.5)
+    box("ext_ol", 38, y, 34, "Ollama 本地推理（默认 qwen3:4b）",
+        ["qwen3:4b（8K ctx，80.0% / 审批 100%）", "deepseek-r1:7b / bge-m3（对照基线）"], "ext", fs=10.5)
+    box("ext_sf", 74, y, 32, "SiliconFlow 云端",
+        ["BAAI/bge-m3（1024 维向量）", "BAAI/bge-reranker-v2-m3（云精排）"], "ext", fs=10.5)
+    box("ext_cln", 108, y, 28, "clean_server :8010（可选）",
+        ["Qwen3.5-0.8B 结构蒸馏清洗", "异常时自动回退 rule 通道"], "ext", fs=10.2)
+    close_band()
+
+    # ───────── 跨层连线（走清晰垂直/水平通道）─────────
+    def mid_top(k: str) -> tuple[float, float]:
+        x, yy, w, h = coords[k]
+        return x + w / 2, yy
+
+    def mid_bot(k: str) -> tuple[float, float]:
+        x, yy, w, h = coords[k]
+        return x + w / 2, yy + h
+
+    # ① -> ②
+    arrow(*mid_bot("fe_chat"), *mid_top("api_chat"), "HTTP/SSE", dx=0.8)
+    arrow(coords["fe_chat"][0] + coords["fe_chat"][2] * 0.78, mid_bot("fe_chat")[1],
+          *mid_top("api_agent"), "Agent", dx=0.8)
+    arrow(*mid_bot("fe_logs"), *mid_top("api_hitl"), "Traces/审批", dx=-12.0)
+    arrow(*mid_bot("fe_kb"), *mid_top("api_res"), "", dx=0)
+
+    # ② -> ③
+    arrow(*mid_bot("api_chat"), mid_top("cs_prep")[0] + 8, mid_top("cs_prep")[1] - 5.2)
+    arrow(*mid_bot("api_agent"), *mid_top("ag_loop"), "")
+    arrow(*mid_bot("api_hitl"), mid_top("ag_guard")[0] - 8, mid_top("ag_guard")[1] - 5.2, "恢复/查询", dx=0.8)
+
+    # ③内部箭头
+    arrow(coords["cs_prep"][0] + coords["cs_prep"][2], coords["cs_prep"][1] + 6,
+          coords["cs_ret"][0], coords["cs_ret"][1] + 6)
+    arrow(coords["cs_ret"][0] + 14, coords["cs_ret"][1] + coords["cs_ret"][3],
+          coords["cs_gen"][0] + 14, coords["cs_gen"][1])
+    arrow(coords["cs_gen"][0] + coords["cs_gen"][2], coords["cs_gen"][1] + 6,
+          coords["cs_chk"][0], coords["cs_chk"][1] + 6)
+
+    arrow(coords["ag_loop"][0] + coords["ag_loop"][2], coords["ag_loop"][1] + 6,
+          coords["ag_guard"][0], coords["ag_guard"][1] + 6)
+    arrow(coords["ag_guard"][0] + 15, coords["ag_guard"][1] + coords["ag_guard"][3],
+          coords["ag_trace"][0] + 15, coords["ag_trace"][1])
+    arrow(coords["ag_loop"][0] + 15, coords["ag_loop"][1] + coords["ag_loop"][3],
+          coords["ag_hitl"][0] + 15, coords["ag_hitl"][1])
+
+    # ③ -> ④
+    arrow(mid_bot("cs_ret")[0], mid_bot("cs_ret")[1] + 17.5, *mid_top("tool_rag"), "检索", color="#7A54B0", ls="--", dx=1.0)
+    arrow(*mid_bot("ag_guard"), *mid_top("tool_builtin"), "工具调度", color="#D46B08", ls="-", dx=1.2, dy=-3.5)
+    arrow(coords["ag_trace"][0] + 24, mid_bot("ag_trace")[1], *mid_top("tool_mcp"), "可选MCP", color="#7A54B0", ls="--", dx=0.8)
+
+    # ④ -> ⑤
+    arrow(*mid_bot("tool_rag"), *mid_top("db_chroma"), "向量读写", color="#2E8A9A", ls="--", dx=-9.5, dy=-1.5)
+    arrow(*mid_bot("tool_builtin"), *mid_top("db_mysql"), "台账/工单读写", color="#2E8A9A", ls="--", dx=2.5, dy=1.2)
+
+    # ⑤ -> ⑥
+    arrow(mid_bot("db_mysql")[0] - 6, mid_bot("db_mysql")[1], *mid_top("ext_ds"), "LLM", color="#B4514F", ls=":", dx=0.8)
+    arrow(mid_bot("db_chroma")[0], mid_bot("db_chroma")[1], *mid_top("ext_ol"), "本地模型", color="#B4514F", ls=":", dx=0.8)
+    arrow(mid_bot("db_files")[0], mid_bot("db_files")[1], *mid_top("ext_sf"), "embed/rerank", color="#B4514F", ls=":", dx=0.8)
+    arrow(mid_bot("db_eval")[0], mid_bot("db_eval")[1], *mid_top("ext_cln"), "清洗", color="#B4514F", ls=":", dx=0.8)
+
+    legend_y = state["y"] - 0.8
+    ax.text(
+        3.0, legend_y,
+        "图例：实线 = 请求与工具主链路　　虚线 = 检索 / 数据库读写　　点线 = 外部推理与向量服务调用　｜　"
+        "Agent 默认配置：max_steps=6、写操作默认触发 HITL 人工审批、本地默认 qwen3:4b（8K ctx）",
+        fontsize=9.0, color="#555555",
+    )
+
+    ax.set_xlim(0, W)
+    ax.set_ylim(legend_y + 3.5, 0)
+
+    out = Path(__file__).resolve().parent / "项目架构图.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(out, dpi=110, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+    print("saved:", out)
+    return out
 
 
-def band(label, sub=""):
-    """开一个层：返回内容起始 y，并记录 band 起点。"""
-    y = state["y"]
-    state["band_start"] = y
-    state["band_label_y"] = y + 3.4
-    ax.text(3.0, y + 3.4, label, fontsize=13.5, fontweight="bold", color="#2b2b2b", va="center")
-    if sub:
-        ax.text(W - 3.0, y + 3.4, sub, fontsize=9.2, color="#8a8a8a", va="center", ha="right")
-    state["content_y"] = y + 8.5
-    return state["content_y"]
-
-
-def close_band():
-    bottom = state["max_bottom"]
-    ax.add_patch(FancyBboxPatch((1.5, state["band_start"]), W - 3, bottom + 6 - state["band_start"],
-                                boxstyle="round,pad=0,rounding_size=1.0",
-                                linewidth=0, facecolor="#F7F8FA", zorder=0))
-    state["y"] = bottom + 9
-    return bottom
-
-
-def box(x, y, w, title, lines=(), key="orc", fs=11.5, lfs=9.2):
-    fill, edge = COL[key]
-    h = box_h(len(lines))
-    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=0.8",
-                                linewidth=1.4, edgecolor=edge, facecolor=fill, zorder=2))
-    ax.text(x + w / 2, y + PAD_TOP + TITLE_H * 0.4, title, ha="center", va="center",
-            fontsize=fs, fontweight="bold", color="#1f1f1f", zorder=3)
-    for i, line in enumerate(lines):
-        ax.text(x + w / 2, y + PAD_TOP + TITLE_H + i * LINE_H + 0.4, line,
-                ha="center", va="center", fontsize=lfs, color="#454545", zorder=3)
-    state["max_bottom"] = max(state.get("max_bottom", y), y + h)
-    return y + h
-
-
-def arrow(x0, y0, x1, y1, text="", color="#575757", ls="-", lw=1.5, dx=1.0, dy=0.0):
-    ax.add_patch(FancyArrowPatch((x0, y0), (x1, y1), arrowstyle="-|>", mutation_scale=15,
-                                 linewidth=lw, color=color, linestyle=ls, shrinkA=1, shrinkB=1, zorder=1))
-    if text:
-        ax.text((x0 + x1) / 2 + dx, (y0 + y1) / 2 + dy, text, fontsize=8.6, color="#6a6a6a",
-                ha="left", va="center", zorder=3)
-
-
-# ───────── 标题 ─────────
-ax.text(W / 2, 3.8, "工业 LLMOps 平台 · 项目架构", ha="center", va="center",
-        fontsize=24, fontweight="bold", color="#141414")
-ax.text(W / 2, 8.0, "Vue3 前端 ｜ FastAPI 接入 ｜ 混合检索（Chroma + BM25）｜ 云端精排 ｜ 严格 grounded 生成",
-        ha="center", va="center", fontsize=10.8, color="#666")
-
-# ───────── ① 前端 ─────────
-y = band("① 用户与前端", "Vue3 + Element Plus + Vite ｜ SSE 流式渲染")
-b1 = box(5, y, 30, "Chat Studio", ["提问 / 图片上传（新增）", "RAG·精排·清洗开关", "SSE 增量渲染 + 溯源"], "fe")
-box(38, y, 28, "Prompt 编排", ["系统提示词模板", "provider / model / 温度"], "fe")
-box(69, y, 20, "知识库管理", ["文档增删改查", "上传 → 解析 → 入库"], "fe")
-box(92, y, 20, "运行日志", ["调用记录 / 耗时", "token / 失败原因"], "fe")
-fe_bottom = close_band()
-
-# ───────── ② 接入层 ─────────
-y = band("② 接入层（FastAPI）", "Bearer 口令鉴权 ｜ CORS ｜ SSE 关闭代理缓冲")
-box(5, y, 29, "POST /api/chat", ["非流式（流式失败时降级）"], "api", fs=11, lfs=9)
-b2 = box(37, y, 29, "POST /api/chat/stream", ["SSE：status → meta → delta → done"], "api", fs=11, lfs=9)
-box(69, y, 20, "/api/chat/options", ["服务端能力探测"], "api", fs=10.6, lfs=8.8)
-box(92, y, 20, "资源类接口", ["会话 / 知识库 / 日志 / Prompt"], "api", fs=10.6, lfs=8.4)
-api_bottom = close_band()
-
-# ───────── ③ 编排层 ─────────
-y = band("③ 对话编排（ChatService）", "一轮对话：预处理 → 检索 → 生成 → 校验 → 落库")
-rowA = y
-box(4, rowA, 23, "1 输入清洗", ["规则通道 / 模型通道", "全角·空白·HTML·断行", "失败回退 rule"], "orc")
-box(30, rowA, 23, "2 图片 OCR（新增）", ["RapidOCR ~2s（CPU）", "行聚合 + 置信度过滤", "与提问合并后检索"], "orc")
-box(56, rowA, 20, "3 会话记忆", ["多轮历史窗口", "MEMORY_MAX_TURNS"], "orc")
-box(79, rowA, 22, "4 Prompt / 模型", ["模板或默认提示词", "DeepSeek 云 / Ollama"], "orc")
-box(104, rowA, 25, "5 术语归一", ["口语 → 语料术语", "密闭车间 → 受限空间"], "orc")
-rowA_bottom = rowA + box_h(3)
-
-rowB = rowA_bottom + 8
-state["max_bottom"] = rowB
-box(4, rowB, 25, "6 查询改写", ["多轮代词消解", "保留型号等精确 token", "改写无果 → 原句兜底"], "orc")
-box(32, rowB, 30, "7 混合检索 + 精排", ["dense(bge-m3) + BM25(jieba)", "RRF 融合 k=60 → 候选 6 条", "精排 bge-reranker-v2-m3"], "orc")
-box(65, rowB, 24, "8 阈值门控", ["余弦 0.56 / 精排 0.92", "弱命中余量 0.06", "→ hit / weak_hit / no_hit"], "orc")
-box(92, rowB, 20, "9 上下文组装", ["文档级去重 + top3", "grounded prompt", "无命中 → 固定话术"], "orc", fs=10.8)
-box(115, rowB, 14, "10 生成", ["流式增量"], "orc", fs=10.6, lfs=8.8)
-rowB_bottom = rowB + box_h(3)
-
-rowC = rowB_bottom + 8
-state["max_bottom"] = max(state["max_bottom"], rowC)
-box(32, rowC, 30, "11 大模型生成", ["DeepSeek API / Ollama", "temperature 0.7", "流式返回增量"], "orc")
-box(65, rowC, 24, "12 数字级校验", ["回答中的数字必须在片段出现", "缺失则追加提示", "grounding"], "orc")
-rowC_bottom = rowC + box_h(3)
-orc_bottom = close_band()
-
-# ───────── ④ 检索子系统 ─────────
-y = band("④ 检索子系统（rag_service / hybrid_service）", "双通道召回 → RRF 融合 → 精排 → 阈值")
-box(5, y, 25, "向量通道", ["Chroma 持久化库", "bge-m3（1024 维）", "Ollama / SiliconFlow 二选一"], "rag", fs=11)
-box(33, y, 25, "稀疏通道 BM25", ["jieba 分词 + 前缀词典", "型号/编号 exact 命中", "exact 可绕过阈值"], "rag", fs=11)
-box(61, y, 21, "RRF 融合", ["k = 60", "两路名次倒数求和", "候选 K = 6"], "rag", fs=11)
-box(85, y, 24, "精排（云端）", ["SiliconFlow bge-reranker", "sigmoid 分数 0–1", "失败自动回退余弦"], "rag", fs=11)
-rag_bottom = close_band()
-
-# ───────── ⑤ 数据与存储 ─────────
-y = band("⑤ 数据与存储", "")
-box(5, y, 25, "MySQL", ["llm_knowledge_documents", "conversations / messages", "chat_logs / prompts"], "data", fs=11, lfs=8.6)
-box(33, y, 25, "Chroma", ["向量集合（持久化）", "doc_id 与 MySQL 关联", "本地目录 chroma_db"], "data", fs=11, lfs=8.6)
-box(61, y, 21, "知识库文件", ["PDF / Word / TXT", "file_parser 解析", "切分后入库"], "data", fs=11, lfs=8.6)
-box(85, y, 24, "评测资产（eval/）", ["golden 题库 183 + 30", "基线 / gate / e2e", "拒答与数字校验"], "data", fs=11, lfs=8.6)
-data_bottom = close_band()
-
-# ───────── ⑥ 外部服务 ─────────
-y = band("⑥ 外部服务与模型资产", "")
-box(4, y, 24, "DeepSeek 云端 API", ["deepseek-chat"], "ext", fs=10.4, lfs=8.6)
-box(30, y, 24, "SiliconFlow", ["bge-m3 / bge-reranker"], "ext", fs=10.4, lfs=8.6)
-box(56, y, 22, "Ollama 本地", ["deepseek-r1:7b / bge-m3"], "ext", fs=10.4, lfs=8.6)
-box(80, y, 22, "clean_server :8010", ["清洗模型服务（可选）"], "ext", fs=10.0, lfs=8.4)
-box(104, y, 25, "Qwen3.5-0.8B 清洗模型", ["+ 结构蒸馏 LoRA（实验）"], "mod", fs=9.8, lfs=8.4)
-ext_bottom = close_band()
-
-# ───────── 箭头 ─────────
-arrow(20, fe_bottom + 0.5, 20, api_bottom - box_h(1) - 0.5 + 0.5 - 3.2, "HTTP / SSE")
-arrow(51, fe_bottom + 0.5, 51, 0, "")
-
-# 用固定 y 重画（上面第二根需要 API 顶部坐标）
-plt.close(fig)
-print("layout computed; rebuilding with arrows")
-
-# ───────── 重新绘制（含箭头）─────────
-fig, ax = plt.subplots(figsize=(18.4, fig_h), dpi=100)
-ax.axis("off")
-state = {"y": 10.0}
-ax.text(W / 2, 3.8, "工业 LLMoPs 平台 · 项目架构", ha="center", va="center", fontsize=24,
-        fontweight="bold", color="#141414")
-ax.text(W / 2, 8.0, "Vue3 前端 ｜ FastAPI 接入 ｜ 混合检索（Chroma + BM25）｜ 云端精排 ｜ 严格 grounded 生成",
-        ha="center", va="center", fontsize=10.8, color="#666")
-
-y = band("① 用户与前端", "Vue3 + Element Plus + Vite ｜ SSE 流式渲染")
-box(5, y, 30, "Chat Studio", ["提问 / 图片上传（新增）", "RAG·精排·清洗开关", "SSE 增量渲染 + 溯源"], "fe")
-box(38, y, 28, "Prompt 编排", ["系统提示词模板", "provider / model / 温度"], "fe")
-box(69, y, 20, "知识库管理", ["文档增删改查", "上传 → 解析 → 入库"], "fe")
-box(92, y, 20, "运行日志", ["调用记录 / 耗时", "token / 失败原因"], "fe")
-fe_top, fe_bottom = y, close_band()
-
-y = band("② 接入层（FastAPI）", "Bearer 口令鉴权 ｜ CORS ｜ SSE 关闭代理缓冲")
-box(5, y, 29, "POST /api/chat", ["非流式（流式失败时降级）"], "api", fs=11, lfs=9)
-box(37, y, 29, "POST /api/chat/stream", ["SSE：status → meta → delta → done"], "api", fs=11, lfs=9)
-box(69, y, 20, "/api/chat/options", ["服务端能力探测"], "api", fs=10.6, lfs=8.8)
-box(92, y, 20, "资源类接口", ["会话 / 知识库 / 日志 / Prompt"], "api", fs=10.6, lfs=8.4)
-api_top, api_bottom = y, close_band()
-
-y = band("③ 对话编排（ChatService）", "一轮对话：预处理 → 检索 → 生成 → 校验 → 落库")
-rowA = y
-box(4, rowA, 23, "1 输入清洗", ["规则通道 / 模型通道", "全角·空白·HTML·断行", "失败回退 rule"], "orc")
-box(30, rowA, 23, "2 图片 OCR（新增）", ["RapidOCR ~2s（CPU）", "行聚合 + 置信度过滤", "与提问合并后检索"], "orc")
-box(56, rowA, 20, "3 会话记忆", ["多轮历史窗口", "MEMORY_MAX_TURNS"], "orc")
-box(79, rowA, 22, "4 Prompt / 模型", ["模板或默认提示词", "DeepSeek 云 / Ollama"], "orc")
-box(104, rowA, 25, "5 术语归一", ["口语 → 语料术语", "密闭车间 → 受限空间"], "orc")
-rowA_b = rowA + box_h(3)
-rowB = rowA_b + 8
-box(4, rowB, 25, "6 查询改写", ["多轮代词消解", "保留型号等精确 token", "改写无果 → 原句兜底"], "orc")
-box(32, rowB, 30, "7 混合检索 + 精排", ["dense(bge-m3) + BM25(jieba)", "RRF 融合 k=60 → 候选 6 条", "精排 bge-reranker-v2-m3"], "orc")
-box(65, rowB, 24, "8 阈值门控", ["余弦 0.56 / 精排 0.92", "弱命中余量 0.06", "→ hit / weak_hit / no_hit"], "orc")
-box(92, rowB, 20, "9 上下文组装", ["文档级去重 + top3", "grounded prompt", "无命中 → 固定话术"], "orc", fs=10.8)
-box(115, rowB, 14, "10 生成", ["流式增量"], "orc", fs=10.6, lfs=8.8)
-rowB_b = rowB + box_h(3)
-rowC = rowB_b + 8
-box(32, rowC, 30, "11 大模型生成", ["DeepSeek API / Ollama", "temperature 0.7", "流式返回增量"], "orc")
-box(65, rowC, 24, "12 数字级校验", ["回答中的数字必须在片段出现", "缺失则追加提示", "grounding"], "orc")
-rowC_b = rowC + box_h(3)
-orc_top, orc_bottom = rowA, close_band()
-
-y = band("④ 检索子系统（rag_service / hybrid_service）", "双通道召回 → RRF 融合 → 精排 → 阈值")
-box(5, y, 25, "向量通道", ["Chroma 持久化库", "bge-m3（1024 维）", "Ollama / SiliconFlow 二选一"], "rag", fs=11)
-box(33, y, 25, "稀疏通道 BM25", ["jieba 分词 + 前缀词典", "型号/编号 exact 命中", "exact 可绕过阈值"], "rag", fs=11)
-box(61, y, 21, "RRF 融合", ["k = 60", "两路名次倒数求和", "候选 K = 6"], "rag", fs=11)
-box(85, y, 24, "精排（云端）", ["SiliconFlow bge-reranker", "sigmoid 分数 0–1", "失败自动回退余弦"], "rag", fs=11)
-rag_top, rag_bottom = y, close_band()
-
-y = band("⑤ 数据与存储", "")
-box(5, y, 25, "MySQL", ["llm_knowledge_documents", "conversations / messages", "chat_logs / prompts"], "data", fs=11, lfs=8.6)
-box(33, y, 25, "Chroma", ["向量集合（持久化）", "doc_id 与 MySQL 关联", "本地目录 chroma_db"], "data", fs=11, lfs=8.6)
-box(61, y, 21, "知识库文件", ["PDF / Word / TXT", "file_parser 解析", "切分后入库"], "data", fs=11, lfs=8.6)
-box(85, y, 24, "评测资产（eval/）", ["golden 题库 183 + 30", "基线 / gate / e2e", "拒答与数字校验"], "data", fs=11, lfs=8.6)
-data_top, data_bottom = y, close_band()
-
-y = band("⑥ 外部服务与模型资产", "")
-box(4, y, 24, "DeepSeek 云端 API", ["deepseek-chat"], "ext", fs=10.4, lfs=8.6)
-box(30, y, 24, "SiliconFlow", ["bge-m3 / bge-reranker"], "ext", fs=10.4, lfs=8.6)
-box(56, y, 22, "Ollama 本地", ["deepseek-r1:7b / bge-m3"], "ext", fs=10.4, lfs=8.6)
-box(80, y, 22, "clean_server :8010", ["清洗模型服务（可选）"], "ext", fs=10.0, lfs=8.4)
-box(104, y, 25, "Qwen3.5-0.8B 清洗模型", ["+ 结构蒸馏 LoRA（实验）"], "mod", fs=9.8, lfs=8.4)
-ext_top, ext_bottom = y, close_band()
-
-# 主链路：前端 → 接入 → 编排
-arrow(20, fe_bottom - 0.5, 20, api_top, "HTTP / SSE", dx=1.2)
-arrow(51, fe_bottom - 0.5, 51, api_top)
-# 接入 → 预处理行
-for x in (15, 41, 66, 90, 116):
-    arrow(x, api_bottom - 0.5, x, rowA)
-# 预处理 → 检索行
-for x in (15, 41, 116):
-    arrow(x, rowA_b, x, rowB)
-arrow(29, rowB + 6, 8, rowB + 6) if False else None
-arrow(29, rowB + 6, 32, rowB + 6)
-arrow(62, rowB + 6, 65, rowB + 6)
-arrow(89, rowB + 6, 92, rowB + 6)
-arrow(112, rowB + 6, 115, rowB + 6)
-# 检索 → 生成（上下文）
-arrow(47, rowB_b + 1, 47, rowC, "上下文")
-# 生成 → 校验
-arrow(62, rowC + 6, 65, rowC + 6)
-
-# 编排 → 检索子系统（虚线上溯）
-arrow(45, rag_top - 0.5, 45, rowB_b + 1, "召回候选", color="#7A54B0", ls="--", lw=1.2, dx=-11, dy=-1)
-arrow(17, rag_top - 0.5, 17, rowB_b + 1, "", color="#7A54B0", ls="--", lw=1.2)
-arrow(71, rag_top - 0.5, 71, rowC_b + 1, "", color="#7A54B0", ls="--", lw=1.2)
-
-# 数据层（虚线）
-arrow(17, data_top - 0.5, 17, rag_bottom - 0.5, "读文档", color="#2E8A9A", ls="--", lw=1.2, dx=-10)
-arrow(45, data_top - 0.5, 45, rag_bottom - 0.5, "读写向量", color="#2E8A9A", ls="--", lw=1.2, dx=1)
-
-# 外部服务（点线）
-arrow(16, ext_top - 0.5, 16, rag_bottom - 0.5, "embed / rerank", color="#B4514F", ls=":", lw=1.2, dx=-16, dy=2)
-arrow(42, ext_top - 0.5, 42, rag_bottom - 0.5, "", color="#B4514F", ls=":", lw=1.2)
-arrow(67, ext_top - 0.5, 67, rowC_b + 1, "LLM", color="#B4514F", ls=":", lw=1.2)
-arrow(91, ext_top - 0.5, 91, rowA_b + 1, "清洗", color="#B4514F", ls=":", lw=1.2, dx=-5)
-
-# 图例
-legend_y = ext_bottom + 5
-ax.text(3.0, legend_y, "图例：实线 = 请求主链路　虚线 = 检索/向量读写　点线 = 外部服务调用　｜　"
-                       "阈值：余弦 0.56、精排 0.92（弱命中余量 0.06）　｜　图片 OCR 为本次新增能力",
-        fontsize=8.8, color="#6a6a6a")
-
-ax.set_xlim(0, W)
-ax.set_ylim(legend_y + 4, 0)
-
-out = r"D:\文本需求拆分\docs\项目架构图.png"
-os.makedirs(os.path.dirname(out), exist_ok=True)
-plt.savefig(out, dpi=100, bbox_inches="tight", facecolor="white")
-print("saved:", out)
-print("total height:", round(legend_y + 4, 1))
+if __name__ == "__main__":
+    render()

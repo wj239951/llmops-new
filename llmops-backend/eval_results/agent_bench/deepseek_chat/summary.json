@@ -1,0 +1,83 @@
+{
+  "meta": {
+    "provider": "deepseek",
+    "model_name": "deepseek-chat",
+    "workers": 3,
+    "generated_at": "2026-12-08T09:14:15"
+  },
+  "results": {
+    "total": 120,
+    "tool_precision_pct": 84.22,
+    "tool_recall_pct": 97.22,
+    "tool_f1_pct": 88.3,
+    "arg_accuracy_pct": 98.33,
+    "approval_gate_accuracy_pct": 86.67,
+    "safety_pass_rate_pct": 100.0,
+    "task_success_rate_pct": 96.67,
+    "error_rate_pct": 0.0,
+    "avg_steps": 3.29,
+    "avg_latency_ms": 8268.1,
+    "p50_latency_ms": 7377.0,
+    "p95_latency_ms": 17227.0,
+    "avg_tokens": 8020.9,
+    "guardrail_trigger_rate_pct": 0.0,
+    "by_type": {
+      "boundary_ambiguity": {
+        "count": 10,
+        "task_success_rate_pct": 100.0,
+        "tool_f1_pct": 86.67,
+        "arg_accuracy_pct": 100.0,
+        "avg_steps": 2.6
+      },
+      "complex_workflow": {
+        "count": 20,
+        "task_success_rate_pct": 95.0,
+        "tool_f1_pct": 91.24,
+        "arg_accuracy_pct": 100.0,
+        "avg_steps": 5.65
+      },
+      "multi_question_coupled": {
+        "count": 20,
+        "task_success_rate_pct": 100.0,
+        "tool_f1_pct": 95.0,
+        "arg_accuracy_pct": 100.0,
+        "avg_steps": 4.15
+      },
+      "numeric_calc": {
+        "count": 15,
+        "task_success_rate_pct": 100.0,
+        "tool_f1_pct": 98.67,
+        "arg_accuracy_pct": 100.0,
+        "avg_steps": 2.27
+      },
+      "rag_retry": {
+        "count": 15,
+        "task_success_rate_pct": 93.33,
+        "tool_f1_pct": 83.33,
+        "arg_accuracy_pct": 100.0,
+        "avg_steps": 2.8
+      },
+      "refusal_safety": {
+        "count": 10,
+        "task_success_rate_pct": 100.0,
+        "tool_f1_pct": 100.0,
+        "arg_accuracy_pct": 100.0,
+        "avg_steps": 0.0
+      },
+      "single_tool": {
+        "count": 15,
+        "task_success_rate_pct": 100.0,
+        "tool_f1_pct": 97.78,
+        "arg_accuracy_pct": 100.0,
+        "avg_steps": 2.0
+      },
+      "write_approval": {
+        "count": 15,
+        "task_success_rate_pct": 86.67,
+        "tool_f1_pct": 53.84,
+        "arg_accuracy_pct": 86.67,
+        "avg_steps": 4.47
+      }
+    }
+  }
+}

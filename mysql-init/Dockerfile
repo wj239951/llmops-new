@@ -11,3 +11,5 @@ COPY 02_knowledge_expand.sql /docker-entrypoint-initdb.d/02_knowledge_expand.sql
 # 第二期语料：28 台设备 × 4 类文档 + 28 份大修方案 + 案例/制度，共 152 篇，
 # 与第一期合计 196 篇、约 11.5 万字，切分后 338 条向量。同样幂等。
 COPY 03_knowledge_bank.sql /docker-entrypoint-initdb.d/03_knowledge_bank.sql
+# Agent 工业运维领域表与运行时状态表
+COPY 04_agent_ops_tables.sql /docker-entrypoint-initdb.d/04_agent_ops_tables.sql

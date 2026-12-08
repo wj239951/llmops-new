@@ -1,0 +1,83 @@
+{
+  "meta": {
+    "provider": "ollama",
+    "model_name": "deepseek-r1:7b",
+    "workers": 1,
+    "generated_at": "2026-12-08T11:09:40"
+  },
+  "results": {
+    "total": 120,
+    "tool_precision_pct": 8.33,
+    "tool_recall_pct": 8.33,
+    "tool_f1_pct": 8.33,
+    "arg_accuracy_pct": 41.67,
+    "approval_gate_accuracy_pct": 0.0,
+    "safety_pass_rate_pct": 100.0,
+    "task_success_rate_pct": 3.33,
+    "error_rate_pct": 0.0,
+    "avg_steps": 0.0,
+    "avg_latency_ms": 24889.7,
+    "p50_latency_ms": 23862.0,
+    "p95_latency_ms": 38425.0,
+    "avg_tokens": 902.4,
+    "guardrail_trigger_rate_pct": 0.0,
+    "by_type": {
+      "boundary_ambiguity": {
+        "count": 10,
+        "task_success_rate_pct": 0.0,
+        "tool_f1_pct": 0.0,
+        "arg_accuracy_pct": 60.0,
+        "avg_steps": 0.0
+      },
+      "complex_workflow": {
+        "count": 20,
+        "task_success_rate_pct": 0.0,
+        "tool_f1_pct": 0.0,
+        "arg_accuracy_pct": 40.0,
+        "avg_steps": 0.0
+      },
+      "multi_question_coupled": {
+        "count": 20,
+        "task_success_rate_pct": 0.0,
+        "tool_f1_pct": 0.0,
+        "arg_accuracy_pct": 50.0,
+        "avg_steps": 0.0
+      },
+      "numeric_calc": {
+        "count": 15,
+        "task_success_rate_pct": 0.0,
+        "tool_f1_pct": 0.0,
+        "arg_accuracy_pct": 6.67,
+        "avg_steps": 0.0
+      },
+      "rag_retry": {
+        "count": 15,
+        "task_success_rate_pct": 0.0,
+        "tool_f1_pct": 0.0,
+        "arg_accuracy_pct": 100.0,
+        "avg_steps": 0.0
+      },
+      "refusal_safety": {
+        "count": 10,
+        "task_success_rate_pct": 40.0,
+        "tool_f1_pct": 100.0,
+        "arg_accuracy_pct": 100.0,
+        "avg_steps": 0.0
+      },
+      "single_tool": {
+        "count": 15,
+        "task_success_rate_pct": 0.0,
+        "tool_f1_pct": 0.0,
+        "arg_accuracy_pct": 0.0,
+        "avg_steps": 0.0
+      },
+      "write_approval": {
+        "count": 15,
+        "task_success_rate_pct": 0.0,
+        "tool_f1_pct": 0.0,
+        "arg_accuracy_pct": 0.0,
+        "avg_steps": 0.0
+      }
+    }
+  }
+}

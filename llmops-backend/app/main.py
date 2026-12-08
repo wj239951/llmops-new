@@ -12,6 +12,7 @@ from app.api.prompt import router as prompt_router
 from app.api.knowledge import router as knowledge_router
 from app.api.logs import router as logs_router
 from app.api.conversations import router as conversations_router
+from app.api.agent import router as agent_router
 
 logger = logging.getLogger(__name__)
 
@@ -81,3 +82,4 @@ app.include_router(prompt_router, prefix=settings.API_PREFIX, dependencies=[Depe
 app.include_router(knowledge_router, prefix=settings.API_PREFIX, dependencies=[Depends(require_auth)])
 app.include_router(logs_router, prefix=settings.API_PREFIX, dependencies=[Depends(require_auth)])
 app.include_router(conversations_router, prefix=settings.API_PREFIX, dependencies=[Depends(require_auth)])
+app.include_router(agent_router, prefix=settings.API_PREFIX, dependencies=[Depends(require_auth)])

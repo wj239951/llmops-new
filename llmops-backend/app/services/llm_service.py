@@ -40,3 +40,41 @@ class LLMService:
             )
             return
         raise ValueError(f"不支持的模型提供商：{provider}")
+
+    def chat_with_tools(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        provider: str | None = None,
+        model_name: str | None = None,
+        temperature: float = 0.2,
+        top_p: float = 0.9,
+    ) -> dict:
+        provider = provider or settings.DEFAULT_MODEL_PROVIDER
+        if provider == "ollama":
+            return self.ollama.chat_with_tools(messages, tools, model_name, temperature, top_p)
+        if provider == "deepseek":
+            return self.deepseek.chat_with_tools(messages, tools, model_name, temperature, top_p)
+        raise ValueError(f"不支持的模型提供商：{provider}")
+
+    def chat_with_tools_stream(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        provider: str | None = None,
+        model_name: str | None = None,
+        temperature: float = 0.2,
+        top_p: float = 0.9,
+    ):
+        provider = provider or settings.DEFAULT_MODEL_PROVIDER
+        if provider == "ollama":
+            yield from self.ollama.chat_with_tools_stream(
+                messages, tools, model_name, temperature, top_p
+            )
+            return
+        if provider == "deepseek":
+            yield from self.deepseek.chat_with_tools_stream(
+                messages, tools, model_name, temperature, top_p
+            )
+            return
+        raise ValueError(f"不支持的模型提供商：{provider}")

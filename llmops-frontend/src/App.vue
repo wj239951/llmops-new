@@ -18,7 +18,7 @@
   <div v-else class="layout">
     <aside>
       <h2>工业 LLMOps</h2>
-      <p class="sub">Ollama + deepseek-r1</p>
+      <p class="sub">Agent + RAG · Ollama / DeepSeek</p>
       <RouterLink to="/">Chat studio</RouterLink>
       <RouterLink to="/prompts">Prompt 编排</RouterLink>
       <RouterLink to="/knowledge">知识库</RouterLink>

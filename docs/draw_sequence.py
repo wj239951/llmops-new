@@ -5,6 +5,7 @@ import os
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from pathlib import Path
 from matplotlib.patches import FancyBboxPatch, FancyArrowPatch, Rectangle
 
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
@@ -100,7 +101,7 @@ ax.text(3, 122, "关键观察", fontsize=11, fontweight="bold", color="#333")
 for i, (t1, t2) in enumerate(notes):
     ax.text(3, 127 + i * 4.6, f"· {t1}：{t2}", fontsize=8.8, color="#555")
 
-out = r"D:\文本需求拆分\docs\请求时序图.png"
+out = str(Path(__file__).resolve().parent / "请求时序图.png")
 os.makedirs(os.path.dirname(out), exist_ok=True)
 plt.savefig(out, dpi=110, bbox_inches="tight", facecolor="white")
 print("saved:", out)

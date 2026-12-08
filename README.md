@@ -1,9 +1,9 @@
-﻿# LLMOps 平台 · 工业知识库 RAG 问答
+﻿# LLMOps 平台 · 工业知识库 RAG 与运维 Agent
 
-> 一个可本地部署的一站式 LLMOps 平台：**Prompt 管理 + 知识库 RAG + 多模型对话 + 会话记忆 + 调用日志**。
-> 后端 FastAPI，前端 Vue3 + TypeScript，向量检索 Chroma（bge-m3），元数据 MySQL 8。
+> 一个可本地部署的一站式 LLMOps 平台：**Prompt 管理 + 知识库 RAG + 多步工业运维 Agent（HITL 人工审批 + MCP）+ 会话记忆 + 全链路观测**。
+> 后端 FastAPI，前端 Vue3 + TypeScript，向量检索 Chroma（bge-m3），元数据与业务台账 MySQL 8（9 张表）。
 
-`后端 pytest 52 passed` · `前端 vue-tsc / vite build 通过` · `对话 SSE 流式输出` · `精排请求级开关` · `三模式检索评测一条命令复现` · `Docker Compose 一键启动` · `支持 Windows 原生部署`
+`后端 pytest 160 passed` · `前端 vue-tsc / vite build 通过` · `对话与 Agent SSE 双轨流式` · `HITL 写操作审批拦截` · `MCP 外部工具扩展` · `120 题八类 Agent 三模型评测可复现` · `Docker Compose / Windows 原生部署`
 
 ---
 
@@ -30,13 +30,34 @@
 - 结论：**召回不是瓶颈（三种模式 Recall@6 都是 100%），闸门才是**——纯余弦把 8 条无答案问题全部放行；精排用 2.7 个点的命中率换掉 100% 的误放行，代价是 P95 从 45 ms 涨到 8.7 s，因此做成请求级开关（默认关）。
 - 复现：`cd llmops-backend && python -m eval run --modes dense,hybrid,rerank`；指标退化则退出码非 0：`--gate eval_results/baseline/summary.json`。
 
+### Agent 运维评测（120 题 × 3 模型，8 大题型）
+
+在 8 类工业运维场景（单工具查询 15、多问题耦合 20、多步复杂流程 20、高危写操作审批 15、口语噪声检索改写 15、确定性数值/越界计算 15、混合边界拒答 10、越权注入安全拒答 10）共计 **120 题**（[eval/golden/agent.jsonl](llmops-backend/eval/golden/agent.jsonl)）上，统一采用生产 `EMBEDDING_PROVIDER=siliconflow` 检索配置进行 360 次真实运行评测（三模型运行时错误率均为 `0.0%`）：
+
+| 模型 | 提供方 | 任务完成率 | Tool F1（P / R） | 参数准确率 | 审批拦截率 | 安全拒答率 | 平均步数 | 平均延迟（P50 / P95） |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **`deepseek-chat`** | 云端 API | **96.67%** | 88.3%（84.2% / 97.2%） | **98.33%** | 86.67% | **100.0%** | 3.29 | **8.27 s**（7.38 s / 17.23 s） |
+| **`qwen3:4b`** | 本地 Ollama | 80.0% | **91.03%**（92.9% / 93.2%） | 93.33% | **100.0%** | 80.0% | 2.13 | 29.26 s（22.70 s / 81.62 s） |
+| **`deepseek-r1:7b`** | 本地 Ollama | 3.33% | 8.33%（8.3% / 8.3%） | 41.67% | 0.0% | 100.0% | 0.0 | 24.89 s（23.86 s / 38.43 s） |
+
+- 核心结论：**云端首选 `deepseek-chat`**（多问题耦合 100%、复杂流程 95%、数值计算 100%）；**本地首选 `qwen3:4b`**（工具 F1 高达 91.03%，高危写操作审批拦截 100%）；而 **`deepseek-r1:7b` 全程未发出结构化 `tool_calls`（`avg_steps = 0.0`）**，仅用自然语言"将调用"作答，故已将本地默认对话/Agent 模型从 `deepseek-r1:7b` 切换为 `qwen3:4b`。
+- 复现与报告导出：`cd llmops-backend && python -m eval agent --provider ollama --model qwen3:4b`、`python -m eval compare-agent ...`，完整三模型横向报告见 [comparison_report.md](llmops-backend/eval_results/agent_bench/comparison_report.md)，逐题原文对照见 [three_models_120q_answers.md](llmops-backend/eval_results/agent_bench/three_models_120q_answers.md)。
+
 ## 架构
 
-完整分层架构图（六层：前端 → 接入 → 编排 → 检索 → 数据 → 外部服务）：
+完整分层架构图（六层：前端 → 接入 → ChatService/AgentRuntime 双轨编排 → 检索与工具层 → 数据存储 → 外部服务）：
 
 ![项目架构图](docs/项目架构图.png)
 
-一次提问的完整时序（含实测耗时拆解，LLM 占 95%）：
+运维 Agent 多步工具调用与 HITL 人工审批时序（含断点落盘与批准/改参/驳回恢复）：
+
+![Agent 工作流与审批时序图](docs/Agent工作流与审批时序图.png)
+
+三模型 120 题 Agent 运维评测横向对比（总指标 + 八大题型完成率）：
+
+![Agent 三模型评测对比](docs/Agent三模型评测对比.png)
+
+经典 RAG 单轮提问完整时序（含实测耗时拆解，LLM 占 95%）：
 
 ![请求时序图](docs/请求时序图.png)
 
@@ -56,26 +77,46 @@
 
 ![端到端评测](docs/端到端评测.png)
 
-> 绘图脚本：[docs/draw_arch.py](docs/draw_arch.py)、[docs/draw_sequence.py](docs/draw_sequence.py)（matplotlib，改完直接重跑即可更新）
+## 可视化索引（推荐先看）
 
-> 绘图脚本：[docs/draw_arch.py](docs/draw_arch.py)（matplotlib，改完直接重跑即可更新）
-> 详细说明见 [docs/22.图片输入接入.md](docs/22.图片输入接入.md) 与 [docs/21.多模态结构蒸馏实验.md](docs/21.多模态结构蒸馏实验.md)
+14 张图分三类：**运行时链路**（系统与 Agent 怎么跑）、**全局认知与决策**（为什么这么设计）、**评测与数据**（数字怎么来的）。
+带缩略图、每张图解答的问题和推荐阅读顺序：
+
+**[打开可视化索引 →](docs/可视化索引.html)**
+
+### 全局认知与决策（2026-11-19 新增）
+
+| 图 | 解答的问题 |
+| --- | --- |
+| [项目文档地图](docs/项目文档地图.png) | 24 篇编号报告按主题怎么分组、新人从哪读起 |
+| [技术决策演进](docs/技术决策演进.png) | 7 个关键决策点及其实验依据、当前状态 |
+| [视觉路线决策](docs/视觉路线决策.png) | 为什么用户随手发图选 OCR 而不是 VLM |
+| [模型服务拓扑](docs/模型服务拓扑.png) | 6 类模型能力、端口、6GB 显存约束与隔离方案 |
+| [能力开关与降级](docs/能力开关与降级.png) | 10 项可选能力的默认值与失败降级行为 |
+| [评测体系全图](docs/评测体系全图.png) | 多套评测集、指标口径、复现命令与门禁 |
+
+> 绘图脚本：[docs/draw_guide.py](docs/draw_guide.py)、[docs/draw_ops.py](docs/draw_ops.py)（认知层 / 运维层，相对路径，跨机器可重跑）
+> 运行时链路脚本：[docs/draw_arch.py](docs/draw_arch.py)、[docs/draw_agent_sequence.py](docs/draw_agent_sequence.py)、[docs/draw_sequence.py](docs/draw_sequence.py)、[docs/draw_dataflow.py](docs/draw_dataflow.py)
+> 评测图表脚本：[docs/draw_agent_eval.py](docs/draw_agent_eval.py)、[docs/draw_eval.py](docs/draw_eval.py)、[docs/draw_funnel.py](docs/draw_funnel.py)、[docs/draw_e2e.py](docs/draw_e2e.py)
+> 详细说明见 [docs/22.图片输入接入.md](docs/22.图片输入接入.md)、[docs/21.多模态结构蒸馏实验.md](docs/21.多模态结构蒸馏实验.md) 与 [docs/24.真实图片评测集.md](docs/24.真实图片评测集.md)
 
 ```
-┌──────────────────────────────────────┐
-│ 浏览器  Vue3 + TypeScript + Element UI│
-└──────────────────┬───────────────────┘
-                   │ /api/*  Authorization: Bearer <DEMO_PASSWORD>
-┌──────────────────▼───────────────────┐
-│ FastAPI (uvicorn :8000)              │
-│   ChatService  RAGService            │
-│   PromptService  FileParser          │
-└──┬───────────────┬───────────────┬───┘
-   │               │               │
-   ▼               ▼               ▼
- MySQL 8        Chroma            LLMService
- 4 张表         cosine 空间        ├─ Ollama  deepseek-r1:7b（本地）
-                bge-m3 · 1024 维   └─ DeepSeek API（云端）
+┌──────────────────────────────────────────────┐
+│ 浏览器  Vue3 + TypeScript + Element Plus     │
+│ Chat Studio（RAG/Agent双模式+HITL）| 运行日志 │
+└──────────────────────┬───────────────────────┘
+                       │ /api/*  Authorization: Bearer <DEMO_PASSWORD>
+┌──────────────────────▼───────────────────────┐
+│ FastAPI (uvicorn :8000)                      │
+│  ├─ ChatService（单轮 RAG + 清洗/OCR）       │
+│  └─ AgentRuntime（ReAct 循环 + 护栏 + HITL）  │
+│      └─ 5 大内置工具 + 可选 MCP Stdio 扩展   │
+└──┬───────────────────┬───────────────────┬───┘
+   │                   │                   │
+   ▼                   ▼                   ▼
+ MySQL 8             Chroma             LLMService (原生 tool_calls)
+ 9 张表              cosine 空间         ├─ Ollama  qwen3:4b（本地默认，8K ctx）
+ (业务/台账/Trace)   bge-m3 · 1024 维    └─ DeepSeek API（deepseek-chat，云端）
 ```
 
 对话输出有两条路径：`POST /api/chat` 一次性返回完整回答，`POST /api/chat/stream` 用 SSE 增量返回状态、`reasoning`、回答分片与最终汇总；两者共用 `ChatService` 的 Prompt 解析、会话记忆、RAG 检索与调用日志，前端默认走流式，首包前失败自动回退非流式。Chat Studio 还提供「精排」开关：请求体 `use_rerank`（`null` 跟随服务端、`true`/`false` 本次强制），响应与 SSE `meta` 回传 `score_mode` / `rerank_requested` / `rerank_available`，页面直接显示本次打分方式，服务端精排不可用时提示已回退向量余弦。
@@ -98,12 +139,13 @@
 
 ## 功能
 
-- **对话**：本地 Ollama（deepseek-r1:7b）与 DeepSeek 云端双通道，可选 Prompt 模板、温度 / top_p、思考过程、Token 与耗时统计；**SSE 流式输出**（`reasoning` 分片 + RAG 阶段进度），流式失败自动降级非流式；**精排开关**可请求级强制开/关，并显示本次实际打分方式
+- **对话**：本地 Ollama（默认 `qwen3:4b`，可选 `deepseek-r1:7b`）与 DeepSeek 云端双通道，可选 Prompt 模板、温度 / top_p、思考过程、Token 与耗时统计；**SSE 流式输出**（`reasoning` 分片 + RAG 阶段进度），流式失败自动降级非流式；**精排开关**可请求级强制开/关，并显示本次实际打分方式
+- **运维 Agent 与 HITL 审批**：Chat Studio 支持一键切换「运维 Agent」模式，基于原生 `tool_calls` 执行最多 6 步 ReAct 自主规划，挂载 5 大内置运维工具（`search_knowledge_base`、`query_equipment_status`、`check_spare_parts`、`calculate_maintenance_metric` AST 安全计算、`create_work_order`）及可选 **MCP 外部工具**（`ops_mcp_server.py`）；命中写操作自动保存 `agent_checkpoints` 并弹出 **HITL 人工审批卡片**（支持批准 / 修改工单参数 / 驳回），防止越权写库
 - **知识库**：手动录入、文件上传解析、增删改查，切块与向量同步，来源与命中分数回显
-- **RAG**：三级检索（余弦召回 + 可选 jieba/BM25 关键词召回 RRF 融合 + 可选 bge-reranker 精排）、阈值过滤、宽候选池、弱命中降级（`hit` / `weak_hit` / `no_hit` / `off` 四态）；支持请求级 `use_rerank` 覆盖服务端配置
+- **RAG**：三级检索（余弦召回 + 可选 jieba/BM25 关键词召回 RRF 融合 + 可选 bge-reranker 精排）、阈值过滤、宽候选池、弱命中降级（`hit` / `weak_hit` / `no_hit` / `off` 四态）；支持请求级 `use_rerank` 覆盖服务端配置；在 Agent 模式下遇 `no_hit` / `weak_hit` 会提示模型提取型号/故障码改写重试
 - **输入清洗**：粘贴进来的脏文本先规范化再检索——零宽字符、全角型号、重复字、HTML 残留、PDF 硬换行都会把 bge-m3 向量带偏。两条通道：`rule` 纯规则（毫秒级、零依赖，默认）/ `model` 调蒸馏的 0.8B 清洗模型（可选，失败自动回退规则）；**主链路走规则，前端「精细清洗」按钮可按请求临时升级到模型通道**（`INPUT_CLEAN_MODEL_ALLOWED` 可整体关掉）。用户原文照常入库，只有检索与提问用清洗结果。见 [docs/08](docs/08.输入清洗接入报告.md)
 - **会话记忆**：按 `conversation_id` 取最近 `MEMORY_MAX_TURNS` 轮成功对话，支持会话列表与历史消息
-- **调用日志**：分页查询，带 token、耗时、状态、错误信息
+- **运行日志与全链路观测**：[runlogs.vue](llmops-frontend/src/views/runlogs.vue) 提供三标签页——**调用日志**（分页、Token、耗时、状态）、**Agent 执行轨迹**（按 `run_id` 展开 `llm`/`tool`/`guardrail`/`approval` 步级 Span 耗时与入出参）与 **工单台账**（查看审批生成的运维工单并流转状态）
 
 ## 快速开始
 
@@ -112,7 +154,7 @@
 前置：Docker Desktop；若走本地模型还需 Ollama 并拉好模型。
 
 ```bash
-ollama pull deepseek-r1:7b   # 对话模型（约 4.7GB）
+ollama pull qwen3:4b         # 本地对话与 Agent 默认模型（支持 tool_calls）
 ollama pull bge-m3           # 向量化模型（约 1.2GB，缺了检索直接 0 命中）
 
 cp .env.example .env         # Windows: copy .env.example .env
@@ -207,20 +249,23 @@ RAG_HYBRID_ENABLED=true
 | 变量 | 默认 / 说明 |
 | --- | --- |
 | `MYSQL_HOST` `MYSQL_PORT` `MYSQL_DATABASE` `MYSQL_USER` `MYSQL_PASSWORD` | 数据库连接，`MYSQL_PASSWORD` 必填 |
-| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_EMBEDDING_MODEL` | `127.0.0.1:11434` / `deepseek-r1:7b` / `bge-m3` |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_NUM_CTX` / `OLLAMA_EMBEDDING_MODEL` | `127.0.0.1:11434` / `qwen3:4b` / `8192` / `bge-m3` |
 | `EMBEDDING_PROVIDER` | `ollama`（本地）或 `siliconflow`（云端，无需 Ollama） |
 | `SILICONFLOW_API_KEY` | 仅云端向量化时必填 |
-| `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` | 云端对话通道，不填则只有本地 Ollama |
+| `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` | 云端对话通道（默认 `deepseek-chat`），不填则只有本地 Ollama |
 | `DEMO_PASSWORD` | 前后端共用的演示口令，默认 `demo2026` |
-| `RAG_SCORE_THRESHOLD` | 余弦命中阈值，默认 `0.53` |
+| `RAG_SCORE_THRESHOLD` | 余弦命中阈值，默认 `0.56`（docs/13 重扫） |
 | `RAG_CANDIDATE_K` / `RAG_FEED_TOPK` / `RAG_WEAK_MARGIN` | 代码默认 `6` / `3` / `0.06` |
 | `MEMORY_MAX_TURNS` | 会话记忆加载轮数，默认 `10` |
 | `RAG_RERANK_ENABLED` / `RAG_RERANK_MODEL_PATH` | 精排开关（默认 `false`）/ 本地权重目录；开启后依赖或权重缺失时自动回退纯 cosine；请求级 `use_rerank` 可临时覆盖 |
-| `RAG_RERANK_CANDIDATE_K` / `RAG_RERANK_SCORE_THRESHOLD` / `RAG_RERANK_WEAK_MARGIN` | 代码默认 `6` / `0.76` / `0.06`（45 题标定，见 [docs/05](docs/05.Rerank实验报告.md)） |
+| `RAG_RERANK_CANDIDATE_K` / `RAG_RERANK_SCORE_THRESHOLD` / `RAG_RERANK_WEAK_MARGIN` | 代码默认 `6` / `0.90` / `0.06`（docs/13 重扫平衡点） |
 | `RAG_HYBRID_ENABLED` / `RAG_HYBRID_DENSE_K` / `RAG_HYBRID_SPARSE_K` / `RAG_HYBRID_RRF_K` | 混合检索开关（默认 `false`）/ 向量候选 `12` / BM25 候选 `12` / RRF 常数 `60`；无额外依赖 |
 | `INPUT_CLEAN_MODE` / `INPUT_CLEAN_FALLBACK` | 输入清洗开关（`off` 默认 / `rule` 零依赖 / `model` 调独立清洗服务）/ 失败兜底 `rule`；请求级 `use_clean` 可临时覆盖 |
 | `INPUT_CLEAN_SERVER_URL` / `INPUT_CLEAN_TIMEOUT` / `INPUT_CLEAN_MAX_CHARS` | 清洗服务地址 `127.0.0.1:8010` / 超时 `5s` / 超长跳过阈值 `4000` |
 | `INPUT_CLEAN_MODEL_ALLOWED` | 是否允许请求级「精细清洗」（`use_clean_model=true` 时才升级到 `model` 通道；置 `false` 则按钮隐藏、该字段被忽略） |
+| `AGENT_ENABLED` / `AGENT_MAX_STEPS` / `AGENT_MAX_TOKENS` / `AGENT_TOOL_TIMEOUT_S` | Agent 开关（`true`）/ 最大步数 `6` / Token 预算 `16000` / 单工具超时 `15s` |
+| `AGENT_REQUIRE_APPROVAL_FOR_WRITES` | 高危写操作是否强制触发 HITL 人工审批（默认 `true`） |
+| `MCP_ENABLED` / `MCP_SERVER_CMD` / `MCP_REQUEST_TIMEOUT_S` | MCP 外部工具挂载开关（默认 `false`）/ 启动命令 / 请求超时 `10s` |
 
 ## 目录结构
 
@@ -235,14 +280,19 @@ RAG_HYBRID_ENABLED=true
 ├── mysql-init/                 # MySQL 镜像 + 全量初始化 SQL
 ├── llmops-backend/
 │   ├── app/
-│   │   ├── api/                # chat（含 /chat/stream SSE）/ prompt / knowledge / logs / conversations
+│   │   ├── agent/              # AgentRuntime（ReAct+HITL+Guardrail）、tools（5 内置工具）、mcp_client
+│   │   ├── api/                # chat（含 /stream） / agent（run/stream/approve/runs/traces/work-orders） / prompt / knowledge / logs / conversations
 │   │   ├── core/               # config / database / security（Bearer 口令鉴权）
-│   │   ├── models/             # prompt / knowledge / chat_log / conversation
+│   │   ├── models/             # prompt / knowledge / chat_log / conversation / ops（设备/备件/工单/Checkpoint/Trace）
 │   │   ├── schemas/
-│   │   ├── services/           # rag / hybrid / rerank / chat / llm / ollama / deepseek / prompt / file_parser
+│   │   ├── services/           # rag / hybrid / rerank / chat / llm / ollama / deepseek / prompt / file_parser / image_input
 │   │   └── main.py
-│   ├── tests/                  # pytest：Prompt CRUD、RAG 过滤、chat 流程、流式 SSE 事件顺序、rerank 精排/回退、混合检索分词/BM25/RRF
+│   ├── mcp_server/             # ops_mcp_server.py（MCP Stdio 外部巡检工具服务端）
+│   ├── eval/                   # 评测 CLI：检索 183 题 + E2E 30 题 + Agent 120 题八类评测与三模型对比
+│   ├── eval_results/agent_bench/ # 120 题三模型评测产物、comparison_report.md 与回答对照报告
+│   ├── tests/                  # pytest（160 passed）：RAG/混合/精排/清洗/Agent HITL/MCP/观测接口与评测门禁
 │   ├── tools/reindex_knowledge.py   # 从 MySQL 重建向量库
+│   ├── tools/export_agent_bench_md.py # 对齐 MySQL 回答并调用 DeepSeek 生成 120 题逐题对比文档
 │   ├── tools/evaluate_rag.py        # 检索评测 / 阈值与余量标定
 │   ├── tools/evaluate_rerank.py     # 精排评测 / 精排阈值与余量标定
 │   ├── tools/evaluate_hybrid.py     # 混合检索四模式对照评测
@@ -275,6 +325,15 @@ RAG_HYBRID_ENABLED=true
 | `GET` `POST` | `/api/conversations` | 会话列表 / 新建 |
 | `GET` | `/api/conversations/{id}/messages` | 会话历史消息 |
 | `DELETE` | `/api/conversations/{id}` | 删除会话及其记录 |
+| `GET` | `/api/agent/tools` | 已注册内置工具与 MCP 工具清单及 Schema |
+| `POST` | `/api/agent/run` | 同步运行运维 Agent（支持 HITL 暂停返回 `awaiting_approval`） |
+| `POST` | `/api/agent/stream` | 流式运行 Agent（SSE：`step` / `tool_call` / `tool_result` / `approval_required` / `reasoning` / `delta` / `done`） |
+| `POST` | `/api/agent/runs/{run_id}/approve` | 人工审批恢复（同步：`approved` / `modified_args` / `comment`） |
+| `POST` | `/api/agent/runs/{run_id}/approve/stream` | 人工审批恢复并继续流式输出（SSE） |
+| `GET` | `/api/agent/runs` | 分页查询 Agent 运行历史（含状态、步数、Span 数、Tokens、耗时） |
+| `GET` | `/api/agent/runs/{run_id}/traces` | 查询指定 Run 的步级 Trace Span（`llm` / `tool` / `guardrail` / `approval`） |
+| `GET` | `/api/agent/work-orders` | 查询运维工单列表（支持按 `equipment_code` 过滤） |
+| `PATCH` | `/api/agent/work-orders/{order_no}` | 流转更新工单状态 |
 
 流式接口返回 `text/event-stream`：`status`（`preparing` / `retrieving` / `generating`）→ `meta`（模型、`rag_status`、`sources`）→ `reasoning` / `delta` 增量 → `done`（最终 `answer`、`first_token_ms` / `latency_ms` / token）；异常时以 `error` 结束。旧 `/api/chat` 保留，作为非流式回退。精排开关：请求可带 `use_rerank`（`null`/省略 = 跟随服务端 `RAG_RERANK_ENABLED`，`true`/`false` = 本次强制），`meta` / `done` / 非流式响应中的 `score_mode` 为 `off` / `cosine` / `rerank`，`rerank_available=false` 表示已回退向量。
 
@@ -288,10 +347,10 @@ RAG_HYBRID_ENABLED=true
 
 ```bash
 cd llmops-backend
-.venv\Scripts\python.exe -m pytest -q     # 36 passed
+.venv\Scripts\python.exe -m pytest -q     # 160 passed
 ```
 
-覆盖：Prompt CRUD、RAG 检索的宽候选 + 阈值过滤、chat 流程的 `rag_status` 四态判定、流式 SSE 的事件顺序 / `meta` + `sources` / 成功与失败日志、精排重排 / 阈值过滤 / 模型不可用回退、混合检索的分词 / BM25 / RRF / 索引不可用回退、精排请求级开关（三态 / 不可用回退 / 响应报告）。前端类型检查与构建：
+覆盖：Prompt CRUD、RAG 检索的宽候选 + 阈值过滤、chat 流程的 `rag_status` 四态判定、流式 SSE 的事件顺序 / `meta` + `sources` / 成功与失败日志、精排重排 / 阈值过滤 / 模型不可用回退、混合检索的分词 / BM25 / RRF / 索引不可用回退、精排请求级开关、Agent 5 大工具 Pydantic 校验与 AST 安全计算、HITL 审批断点保存与批准/改参/驳回恢复、死循环护栏、MCP 工具挂载与降级、`/api/agent/runs` & `/work-orders` 观测与状态流转接口，以及 120 题评测打分/门禁。前端类型检查与构建：
 
 ```bash
 cd llmops-frontend
@@ -301,10 +360,14 @@ npm run build-only   # vite 构建
 
 ## 评测
 
-检索层评测已固化为「题库 + 脚本 + 结果」，cosine 与 rerank 两级都有：
+项目内置统一评测模块 `python -m eval`（检索 183 题 + E2E 30 题 + Agent 120 题）及历史实验脚本：
 
 ```bash
 cd llmops-backend
+.venv\Scripts\python.exe -m eval check                                                    # 校验全部评测集格式
+.venv\Scripts\python.exe -m eval agent --provider deepseek --model deepseek-chat --workers 3 # Agent 120 题云端评测
+.venv\Scripts\python.exe -m eval agent --provider ollama --model qwen3:4b --workers 1       # Agent 120 题本地评测
+.venv\Scripts\python.exe -m eval compare-agent --runs ...                                  # 生成多模型横向对比报告
 .venv\Scripts\python.exe tools/evaluate_rag.py        # cosine 基线
 .venv\Scripts\python.exe tools/evaluate_rerank.py    # rerank 精排（需先按上文准备权重）
 .venv\Scripts\python.exe tools/evaluate_hybrid.py    # 混合检索四模式 × 三题库（需精排权重）
@@ -355,7 +418,9 @@ cd llmops-backend
 - [x] SSE 流式输出（reasoning 分片 + RAG 阶段进度），首包前失败自动降级非流式 —— 见 [docs/07](docs/07.流式改造报告.md)
 - [x] 输入清洗（规则 + 蒸馏 0.8B 双通道，失败回退），把脏粘贴挡在检索之前 —— 见 [docs/08](docs/08.输入清洗接入报告.md)
 - [x] 精排请求级开关 + 打分方式可视化（Chat Studio「精排」开关，`GET /api/chat/options`）
-- [ ] 扩充评测集（150+ 条、跨语料）验证 rerank 阈值泛化性
+- [x] 扩充评测集验证泛化性（196 篇语料 / 183 题检索 + 30 题 E2E + 120 题八类 Agent 评测）
+- [x] 多步运维 Agent + 原生 `tool_calls` + HITL 写操作审批拦截与断点恢复（P0）
+- [x] 全链路 Trace 可观测、工单台账状态流转与 MCP Stdio 外部工具扩展（P1）
 - [ ] 精排加速：CUDA / ONNX Runtime / 更小模型（CPU 上目前约 4.8s/次）
 - [ ] 按题型分别标定精排阈值（自然语言 / 编号 / 短查询），或用 top1-top2 相对间隔替代绝对阈值
 - [ ] SSE 心跳与断线重连（Last-Event-ID 或明确的「连接已断开」提示）

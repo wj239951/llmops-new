@@ -99,3 +99,131 @@ class DeepSeekService:
             "model_name": model,
             "total_tokens": total_tokens,
         }
+
+    def chat_with_tools(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        model_name: str | None = None,
+        temperature: float = 0.2,
+        top_p: float = 0.9,
+    ) -> dict:
+        """支持 OpenAI Function Calling 的同步对话，返回归一化后的 content 与 tool_calls。"""
+        if not settings.DEEPSEEK_API_KEY or settings.DEEPSEEK_API_KEY == "your_deepseek_api_key":
+            raise ValueError("DEEPSEEK_API_KEY 未配置，请在 backend/.env 中填写真实 DeepSeek Key。")
+        model = model_name or settings.DEEPSEEK_MODEL
+        client = OpenAI(api_key=settings.DEEPSEEK_API_KEY, base_url=settings.DEEPSEEK_BASE_URL)
+
+        kwargs: dict = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "top_p": top_p,
+            "timeout": 100,
+        }
+        if tools:
+            kwargs["tools"] = tools
+
+        response = client.chat.completions.create(**kwargs)
+        choice = response.choices[0]
+        message = choice.message
+        raw_calls = getattr(message, "tool_calls", None) or []
+        tool_calls = []
+        for idx, tc in enumerate(raw_calls):
+            fn = getattr(tc, "function", None)
+            tool_calls.append({
+                "id": getattr(tc, "id", None) or f"call_{idx}",
+                "name": getattr(fn, "name", "") if fn else "",
+                "arguments": (getattr(fn, "arguments", "") if fn else "") or "{}",
+            })
+        return {
+            "content": message.content or "",
+            "reasoning": getattr(message, "reasoning_content", "") or "",
+            "tool_calls": tool_calls,
+            "finish_reason": getattr(choice, "finish_reason", None) or ("tool_calls" if tool_calls else "stop"),
+            "model_provider": "deepseek",
+            "model_name": model,
+            "total_tokens": response.usage.total_tokens if response.usage else 0,
+        }
+
+    def chat_with_tools_stream(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        model_name: str | None = None,
+        temperature: float = 0.2,
+        top_p: float = 0.9,
+    ):
+        """支持流式 tool_calls 增量拼接的对话，产出 reasoning / content 分片及最终 done 汇总。"""
+        if not settings.DEEPSEEK_API_KEY or settings.DEEPSEEK_API_KEY == "your_deepseek_api_key":
+            raise ValueError("DEEPSEEK_API_KEY 未配置，请在 backend/.env 中填写真实 DeepSeek Key。")
+        model = model_name or settings.DEEPSEEK_MODEL
+        client = OpenAI(api_key=settings.DEEPSEEK_API_KEY, base_url=settings.DEEPSEEK_BASE_URL)
+
+        kwargs: dict = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "top_p": top_p,
+            "timeout": 100,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if tools:
+            kwargs["tools"] = tools
+
+        stream = client.chat.completions.create(**kwargs)
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_call_map: dict[int, dict] = {}
+        finish_reason = "stop"
+        total_tokens = 0
+
+        for chunk in stream:
+            usage = getattr(chunk, "usage", None)
+            if usage is not None:
+                total_tokens = usage.total_tokens or total_tokens
+            choices = getattr(chunk, "choices", None) or []
+            if not choices:
+                continue
+            choice = choices[0]
+            if getattr(choice, "finish_reason", None):
+                finish_reason = choice.finish_reason
+            delta = choice.delta
+            reasoning = getattr(delta, "reasoning_content", None)
+            if reasoning:
+                reasoning_parts.append(reasoning)
+                yield {"reasoning": reasoning}
+            content = getattr(delta, "content", None)
+            if content:
+                content_parts.append(content)
+                yield {"content": content}
+            delta_calls = getattr(delta, "tool_calls", None) or []
+            for tc in delta_calls:
+                idx = getattr(tc, "index", 0) or 0
+                slot = tool_call_map.setdefault(
+                    idx, {"id": f"call_{idx}", "name": "", "arguments": ""}
+                )
+                tc_id = getattr(tc, "id", None)
+                if tc_id:
+                    slot["id"] = tc_id
+                fn = getattr(tc, "function", None)
+                if fn is not None:
+                    fn_name = getattr(fn, "name", None)
+                    if fn_name:
+                        slot["name"] += fn_name
+                    fn_args = getattr(fn, "arguments", None)
+                    if fn_args:
+                        slot["arguments"] += fn_args
+
+        tool_calls = [tool_call_map[k] for k in sorted(tool_call_map)]
+        yield {
+            "done": True,
+            "content": "".join(content_parts),
+            "reasoning": "".join(reasoning_parts),
+            "tool_calls": tool_calls,
+            "finish_reason": finish_reason,
+            "model_provider": "deepseek",
+            "model_name": model,
+            "total_tokens": total_tokens,
+        }

@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from eval import golden, report
+from eval import agent_eval, golden, report
 from eval.runner import MODES
 
 DEFAULT_OUT = Path("eval_results")
@@ -35,7 +35,34 @@ def cmd_check(args) -> int:
             f"[OK] {name:6s}（{kind}）: {s['total']} 题"
             f"（可答 {s['answerable']} / 无答案 {s['no_answer']}）{s['by_type']}"
         )
+    agent_cases = agent_eval.load_agent_set()
+    ag_s = agent_eval.agent_stats(agent_cases)
+    print(f"[OK] {'agent':6s}（Agent）: {ag_s['total']} 题 {ag_s['by_type']}")
     return 0
+
+
+def cmd_agent(args) -> int:
+    return agent_eval.run_agent_eval(
+        limit=args.limit,
+        provider=args.provider,
+        model_name=args.model,
+        out=args.out,
+        gate=args.gate,
+        workers=args.workers,
+        resume=not args.no_resume,
+    )
+
+
+def cmd_compare_agent(args) -> int:
+    specs: list[tuple[str, Path]] = []
+    for item in args.runs:
+        if "=" in item:
+            label, path_str = item.split("=", 1)
+            specs.append((label.strip(), Path(path_str.strip())))
+        else:
+            p = Path(item.strip())
+            specs.append((p.name, p))
+    return agent_eval.compare_agent_runs(specs, Path(args.out))
 
 
 def cmd_e2e(args) -> int:
@@ -186,6 +213,21 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--limit", type=int, default=0, help="只跑前 N 题（0 = 全部）")
     e.add_argument("--out", default=None, help="产物目录，默认 eval_results/e2e/<时间戳>")
     e.set_defaults(func=cmd_e2e)
+
+    ag = sub.add_parser("agent", help="Agent 多步工具调用与安全评测")
+    ag.add_argument("--provider", default=None, help="模型提供商：ollama | deepseek")
+    ag.add_argument("--model", default=None, help="模型名称（覆盖默认配置）")
+    ag.add_argument("--limit", type=int, default=0, help="只跑前 N 题（0 = 全部）")
+    ag.add_argument("--out", default=None, help="产物目录，默认 eval_results/agent/<时间戳>")
+    ag.add_argument("--gate", default=None, help="期望基线 summary.json，退化则退出码 1")
+    ag.add_argument("--workers", type=int, default=1, help="并发工作线程数（云 API 可设 4，本地 Ollama 建议 1）")
+    ag.add_argument("--no-resume", action="store_true", help="忽略已有 per_case.jsonl 从头重跑")
+    ag.set_defaults(func=cmd_agent)
+
+    ca = sub.add_parser("compare-agent", help="对比多模型 Agent 评测结果并生成报告")
+    ca.add_argument("--runs", nargs="+", required=True, help="模型评测目录列表，支持 标签=目录 或直接传目录")
+    ca.add_argument("--out", default="eval_results/agent_bench/comparison_report.md", help="对比报告 Markdown 路径")
+    ca.set_defaults(func=cmd_compare_agent)
     return p
 
 

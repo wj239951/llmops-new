@@ -20,7 +20,8 @@ class Settings(BaseSettings):
     MYSQL_PASSWORD: str = ""
     DEFAULT_MODEL_PROVIDER: str = "ollama"
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
-    OLLAMA_MODEL: str = "deepseek-r1:7b"
+    OLLAMA_MODEL: str = "qwen3:4b"
+    OLLAMA_NUM_CTX: int = 8192
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
     DEEPSEEK_MODEL: str = "deepseek-chat"  # 官方模型名只有 deepseek-chat / deepseek-reasoner
@@ -155,6 +156,16 @@ class Settings(BaseSettings):
     IMAGE_INPUT_MAX_CHARS: int = 1500
     # OCR 置信度过低的框直接丢弃
     IMAGE_INPUT_MIN_SCORE: float = 0.5
+    # ---- Agent 运行时（多步工具编排 + HITL 审批 + 轨迹追踪）----
+    AGENT_ENABLED: bool = True
+    AGENT_MAX_STEPS: int = 6
+    AGENT_MAX_TOKENS: int = 16000
+    AGENT_TOOL_TIMEOUT_S: float = 15.0
+    AGENT_REQUIRE_APPROVAL_FOR_WRITES: bool = True
+    # ---- MCP（Model Context Protocol）外部工具发现与调用 ----
+    MCP_ENABLED: bool = False
+    MCP_SERVER_CMD: str = ""
+    MCP_REQUEST_TIMEOUT_S: float = 10.0
 
     @property
     def SQLALCHEMY_DATABASE_URL(self) -> str:
