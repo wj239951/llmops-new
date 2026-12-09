@@ -9,6 +9,8 @@ const ChatStudio = () => import('../views/ChatStudio.vue')
 const PromptManager = () => import('../views/PromptManager.vue')
 const KnowledgeBase = () => import('../views/KnowledgeBase.vue')
 const RunLogs = () => import('../views/runlogs.vue')
+// Nova 界面专属：运维可视化看板（经典导航不展示入口）
+const NovaDashboard = () => import('../nova/NovaDashboard.vue')
 export default createRouter({
 history: createWebHistory(),
 routes: [
@@ -16,6 +18,7 @@ routes: [
 { path: '/prompts', component: PromptManager },
 { path: '/knowledge', component: KnowledgeBase },
 { path: '/logs', component: RunLogs },
+{ path: '/dashboard', component: NovaDashboard },
 // 兜底路由：所有未匹配的路径重定向回首页，避免空白页
 { path: '/:pathMatch(.*)*', redirect: '/' }
 ]

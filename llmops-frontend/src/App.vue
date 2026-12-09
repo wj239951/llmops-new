@@ -15,7 +15,14 @@
     </div>
   </div>
 
-  <div v-else class="layout">
+  <!-- 右上角界面切换：经典 / Nova -->
+  <UiModeSwitch v-if="authed" />
+
+  <!-- 新版 Nova 智控台 -->
+  <NovaShell v-if="authed && uiMode === 'nova'" />
+
+  <!-- 原有经典界面（保持不变） -->
+  <div v-else-if="authed" class="layout">
     <aside>
       <h2>工业 LLMOps</h2>
       <p class="sub">Agent + RAG · Ollama / DeepSeek</p>
@@ -29,7 +36,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
+import UiModeSwitch from './components/UiModeSwitch.vue'
+import { uiMode } from './uiMode'
+
+// Nova 界面按需加载：经典模式下不下载这部分代码
+const NovaShell = defineAsyncComponent(() => import('./nova/NovaShell.vue'))
 
 // 口令不写死在前端包里：拿用户输入真发一次请求问后端，200 才放行
 // 有 token 即视为已解锁；token 同时随请求发往后端做鉴权

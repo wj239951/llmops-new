@@ -18,6 +18,9 @@ import {
   ElUpload,
 } from 'element-plus'
 import 'element-plus/dist/index.css'
+// 暗色变量只在 <html class="dark"> 时生效（Nova 模式），经典模式不受影响
+import 'element-plus/theme-chalk/dark/css-vars.css'
+import './uiMode'
 import App from './App.vue'
 import router from './router'
 
