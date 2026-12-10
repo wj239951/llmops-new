@@ -70,7 +70,7 @@
 <body>
 <div class="wrap">
   <h1>LLMOps 项目 · 可视化索引</h1>
-  <p class="lead">工业知识库 RAG 问答平台。12 张图分成两类：<strong>运行时链路</strong>（系统怎么跑）与 <strong>全局认知</strong>（怎么读、为什么这么设计、怎么运维）。点击任意图可放大。</p>
+  <p class="lead">工业知识库 RAG 与运维 Agent 平台。19 张图分成三类：<strong>运行时与系统架构</strong>（系统怎么跑）、<strong>全局认知与决策</strong>（怎么读、为什么这么设计、怎么运维）与 <strong>评测与界面实拍</strong>。点击任意图可放大。</p>
 
   <h2>一、运行时链路（先看这组）</h2>
   <p class="sec-desc">回答「一次提问在系统里经历了什么」。建议按 1 → 2 → 3 的顺序读。</p>
@@ -116,6 +116,14 @@ const items = [
     d: "12 步展示原文 → 清洗 → OCR → 合并 → 归一/改写 → 检索 → 生成 → 落库，并标出三个容易混淆的边界。" },
   { g: "runtime", f: "请求时序图.png", t: "请求时序图", q: "时间花在哪一步？",
     d: "一次提问的完整时序（实测样例）：检索 206ms、精排 494ms、LLM 13.0s，占总耗时 95%。" },
+  { g: "runtime", f: "Agent工作流与审批时序图.png", t: "Agent 工作流与审批时序图", q: "多步运维 Agent 与 HITL 如何暂停恢复？",
+    d: "完整展示 ReAct 工具规划、只读查询、写操作断点落盘 awaiting_approval 与人工批准/改参/驳回恢复链路。", tag: "new" },
+  { g: "runtime", f: "Agent安全护栏与多层防御图.png", t: "Agent 四层纵深安全防御图", q: "如何防止提示词注入与越权写库？",
+    d: "L1 入口确定性护栏（10/10 拦截、0 误杀）→ L2 Schema/AST 沙箱 → L3 步数/预算/防死循环 → L4 HITL 审批闭环。", tag: "new" },
+  { g: "runtime", f: "数据模型与双存储同步图.png", t: "数据模型与双存储同步图", q: "MySQL 9 张表与 Chroma/BM25 如何保持一致？",
+    d: "对话记忆域、知识检索域（MySQL + Chroma + BM25）、工业运维与审计域 9 表关系与重建/防孤儿机制。", tag: "new" },
+  { g: "runtime", f: "全链路可观测与Nova双界面架构图.png", t: "全链路可观测与 Nova 双界面架构图", q: "前端双界面、SSE 双轨流与观测看板如何联动？",
+    d: "经典/Nova 无损切换、Chat/Agent SSE 协议、InsightPanel 实时洞察与 /dashboard 指标聚合链路。", tag: "new" },
   { g: "guide", f: "项目文档地图.png", t: "项目文档地图", q: "21 篇报告该从哪读起？",
     d: "按主题分五组（检索基座/生成与流式/输入治理/多模态/开发部署），附新人推荐阅读路径。", tag: "new" },
   { g: "guide", f: "技术决策演进.png", t: "技术决策演进", q: "为什么是现在这套配置？",
@@ -134,6 +142,12 @@ const items = [
     d: "30 题端到端（可答/拒答）、引用溯源与 grounding 校验结果。" },
   { g: "eval", f: "评测体系全图.png", t: "评测体系全图", q: "所有数字怎么复现？",
     d: "6 套评测集、4 类指标口径、复现命令与门禁关系，并注明评测集规模与分布的已知边界。", tag: "new" },
+  { g: "eval", f: "Agent三模型评测对比.png", t: "Agent 三模型 120 题评测对比", q: "云端与本地模型在运维 Agent 上差距多大？",
+    d: "deepseek-chat、qwen3:4b、deepseek-r1:7b 在 8 大题型 120 题上的完成率、Tool F1 与延迟对比。", tag: "new" },
+  { g: "eval", f: "Nova智控台对话界面.png", t: "Nova 智控台对话界面（实拍）", q: "深色 Nova 对话工作台长什么样？",
+    d: "左侧会话栏、中间 Markdown/引用角标对话区、右侧实时链路洞察面板，右上角支持与经典界面自由切换。", tag: "new" },
+  { g: "eval", f: "Nova运维可视化看板.png", t: "Nova 运维可视化看板（实拍）", q: "系统运行指标与延迟趋势如何监控？",
+    d: "/dashboard 实时汇总调用量、成功率、端到端/TTFT/P95 延迟趋势、平均阶段耗时、模型分布与时段热力图。", tag: "new" },
 ];
 
 function render() {

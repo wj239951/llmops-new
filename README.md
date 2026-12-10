@@ -88,10 +88,18 @@
 
 ## 可视化索引（推荐先看）
 
-14 张图分三类：**运行时链路**（系统与 Agent 怎么跑）、**全局认知与决策**（为什么这么设计）、**评测与数据**（数字怎么来的）。
+19 张图分三类：**运行时与系统架构**（系统、安全护栏、数据模型、双界面与 Agent 怎么跑）、**全局认知与决策**（为什么这么设计）、**评测与界面实拍**（数字与效果）。
 带缩略图、每张图解答的问题和推荐阅读顺序：
 
 **[打开可视化索引 →](docs/可视化索引.html)**
+
+### 核心专项架构图（2026-12 新增）
+
+| 图 | 解答的问题 |
+| --- | --- |
+| [Agent 安全护栏与多层防御图](docs/Agent安全护栏与多层防御图.png) | 如何通过四层纵深防御拦截提示词注入、SQL/代码注入与越权写库 |
+| [数据模型与双存储同步图](docs/数据模型与双存储同步图.png) | MySQL 8 九张表、Chroma 1024 维向量库与内存 BM25 如何同步与重建 |
+| [全链路可观测与 Nova 双界面架构图](docs/全链路可观测与Nova双界面架构图.png) | 经典/Nova 双界面切换、Chat/Agent SSE 双轨流与 `/dashboard` 观测如何联动 |
 
 ### 全局认知与决策（2026-11-19 新增）
 
@@ -105,7 +113,7 @@
 | [评测体系全图](docs/评测体系全图.png) | 多套评测集、指标口径、复现命令与门禁 |
 
 > 绘图脚本：[docs/draw_guide.py](docs/draw_guide.py)、[docs/draw_ops.py](docs/draw_ops.py)（认知层 / 运维层，相对路径，跨机器可重跑）
-> 运行时链路脚本：[docs/draw_arch.py](docs/draw_arch.py)、[docs/draw_agent_sequence.py](docs/draw_agent_sequence.py)、[docs/draw_sequence.py](docs/draw_sequence.py)、[docs/draw_dataflow.py](docs/draw_dataflow.py)
+> 运行时链路脚本：[docs/draw_arch.py](docs/draw_arch.py)、[docs/draw_agent_sequence.py](docs/draw_agent_sequence.py)、[docs/draw_agent_security.py](docs/draw_agent_security.py)、[docs/draw_data_model.py](docs/draw_data_model.py)、[docs/draw_observability_nova.py](docs/draw_observability_nova.py)、[docs/draw_sequence.py](docs/draw_sequence.py)、[docs/draw_dataflow.py](docs/draw_dataflow.py)
 > 评测图表脚本：[docs/draw_agent_eval.py](docs/draw_agent_eval.py)、[docs/draw_eval.py](docs/draw_eval.py)、[docs/draw_funnel.py](docs/draw_funnel.py)、[docs/draw_e2e.py](docs/draw_e2e.py)
 > 详细说明见 [docs/22.图片输入接入.md](docs/22.图片输入接入.md)、[docs/21.多模态结构蒸馏实验.md](docs/21.多模态结构蒸馏实验.md) 与 [docs/24.真实图片评测集.md](docs/24.真实图片评测集.md)
 
