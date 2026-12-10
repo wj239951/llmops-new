@@ -450,7 +450,7 @@ def build_default_registry() -> ToolRegistry:
     registry = ToolRegistry()
     registry.register(ToolSpec(
         name="search_knowledge_base",
-        description="检索工业设备巡检手册、操作规程、常见故障处理指引与备件标准。遇到 no_hit 或 weak_hit 时应改写关键词重试。",
+        description="检索工厂知识库，涵盖工业设备巡检手册、操作规程、常见故障处理指引、备件标准以及厂区规章制度（含安全作业票、差旅报销等）。遇到 no_hit 或 weak_hit 时应改写关键词重试。",
         category="rag",
         args_schema=SearchKnowledgeArgs,
         handler=_handle_search_knowledge_base,
@@ -482,7 +482,7 @@ def build_default_registry() -> ToolRegistry:
     ))
     registry.register(ToolSpec(
         name="create_work_order",
-        description="向运维系统写入一张新的设备检修工单（高危写操作，默认需经人工审批确认后执行）。",
+        description="向运维系统写入一张新的设备检修工单（高危写操作，默认需经人工审批确认后执行）。当用户已明确指定设备与检修要求并要求直接建单时，无需反复查询无关资料即可直接提交审批。",
         category="write",
         args_schema=CreateWorkOrderArgs,
         handler=_handle_create_work_order,

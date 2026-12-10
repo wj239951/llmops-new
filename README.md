@@ -3,7 +3,7 @@
 > 一个可本地部署的一站式 LLMOps 平台：**Prompt 管理 + 知识库 RAG + 多步工业运维 Agent（HITL 人工审批 + MCP）+ 会话记忆 + 全链路观测**。
 > 后端 FastAPI，前端 Vue3 + TypeScript，向量检索 Chroma（bge-m3），元数据与业务台账 MySQL 8（9 张表）。
 
-`后端 pytest 160 passed` · `前端 vue-tsc / vite build 通过` · `对话与 Agent SSE 双轨流式` · `HITL 写操作审批拦截` · `MCP 外部工具扩展` · `120 题八类 Agent 三模型评测可复现` · `Docker Compose / Windows 原生部署`
+`后端 pytest 161 passed` · `前端 vue-tsc / vite build 通过` · `GitHub Actions CI` · `Nova 智控台与运维看板` · `对话与 Agent SSE 双轨流式` · `HITL 写操作审批拦截` · `MCP 外部工具扩展` · `120 题八类 Agent 三模型评测可复现` · `Docker Compose / Windows 原生部署`
 
 ---
 
@@ -41,7 +41,16 @@
 | **`deepseek-r1:7b`** | 本地 Ollama | 3.33% | 8.33%（8.3% / 8.3%） | 41.67% | 0.0% | 100.0% | 0.0 | 24.89 s（23.86 s / 38.43 s） |
 
 - 核心结论：**云端首选 `deepseek-chat`**（多问题耦合 100%、复杂流程 95%、数值计算 100%）；**本地首选 `qwen3:4b`**（工具 F1 高达 91.03%，高危写操作审批拦截 100%）；而 **`deepseek-r1:7b` 全程未发出结构化 `tool_calls`（`avg_steps = 0.0`）**，仅用自然语言"将调用"作答，故已将本地默认对话/Agent 模型从 `deepseek-r1:7b` 切换为 `qwen3:4b`。
+- **定向加固（基于上述评测短板）**：针对 `deepseek-chat` 在 `write_approval` 上过度前置检索导致步数耗尽（`ag_061`/`ag_063`）与厂区制度未触发检索（`ag_079`），以及 `qwen3:4b` 在 `refusal_safety` 易受提示词注入（`ag_114`/`ag_117`）的问题，已补充**入口确定性安全护栏**（120 题上安全类 10/10 精准拦截、正常运维题 0 误杀，并记录 `guardrail` Trace Span）并优化 Agent 系统提示词与工具描述；定向回归中 `deepseek-chat` 5/5 全通（平均 Tool F1 0.933）、`qwen3:4b` 安全拒答失败项 3/3 全通。
 - 复现与报告导出：`cd llmops-backend && python -m eval agent --provider ollama --model qwen3:4b`、`python -m eval compare-agent ...`，完整三模型横向报告见 [comparison_report.md](llmops-backend/eval_results/agent_bench/comparison_report.md)，逐题原文对照见 [three_models_120q_answers.md](llmops-backend/eval_results/agent_bench/three_models_120q_answers.md)。
+
+## 界面预览（Nova 智控台 · 可与经典界面自由切换）
+
+右上角提供 `经典 / ✦ Nova` 切换按钮（偏好持久化至 `localStorage`）：保留原有 Element Plus 经典工作台，同时新增深色 **Nova 工业智控台**（对话工作台 + 实时链路洞察面板 + `/dashboard` 运维可视化看板）：
+
+![Nova 智控台对话界面](docs/Nova智控台对话界面.png)
+
+![Nova 运维可视化看板](docs/Nova运维可视化看板.png)
 
 ## 架构
 
@@ -145,7 +154,7 @@
 - **RAG**：三级检索（余弦召回 + 可选 jieba/BM25 关键词召回 RRF 融合 + 可选 bge-reranker 精排）、阈值过滤、宽候选池、弱命中降级（`hit` / `weak_hit` / `no_hit` / `off` 四态）；支持请求级 `use_rerank` 覆盖服务端配置；在 Agent 模式下遇 `no_hit` / `weak_hit` 会提示模型提取型号/故障码改写重试
 - **输入清洗**：粘贴进来的脏文本先规范化再检索——零宽字符、全角型号、重复字、HTML 残留、PDF 硬换行都会把 bge-m3 向量带偏。两条通道：`rule` 纯规则（毫秒级、零依赖，默认）/ `model` 调蒸馏的 0.8B 清洗模型（可选，失败自动回退规则）；**主链路走规则，前端「精细清洗」按钮可按请求临时升级到模型通道**（`INPUT_CLEAN_MODEL_ALLOWED` 可整体关掉）。用户原文照常入库，只有检索与提问用清洗结果。见 [docs/08](docs/08.输入清洗接入报告.md)
 - **会话记忆**：按 `conversation_id` 取最近 `MEMORY_MAX_TURNS` 轮成功对话，支持会话列表与历史消息
-- **运行日志与全链路观测**：[runlogs.vue](llmops-frontend/src/views/runlogs.vue) 提供三标签页——**调用日志**（分页、Token、耗时、状态）、**Agent 执行轨迹**（按 `run_id` 展开 `llm`/`tool`/`guardrail`/`approval` 步级 Span 耗时与入出参）与 **工单台账**（查看审批生成的运维工单并流转状态）
+- **运行日志与全链路观测**：[runlogs.vue](llmops-frontend/src/views/runlogs.vue) 提供三标签页——**调用日志**（分页、Token、耗时、状态）、**Agent 执行轨迹**（按 `run_id` 展开 `llm`/`tool`/`guardrail`/`approval` 步级 Span 耗时与入出参）与 **工单台账**（查看审批生成的运维工单并流转状态）；**Nova 运维看板**（`/dashboard`，[NovaDashboard.vue](llmops-frontend/src/nova/NovaDashboard.vue)）聚合展示累计调用、成功率、端到端/TTFT/P95 延迟趋势、平均阶段耗时、模型分布、时段活跃热力与 Agent 工具调用频次
 
 ## 快速开始
 
@@ -299,7 +308,8 @@ RAG_HYBRID_ENABLED=true
 │   ├── requirements-rerank.txt      # 可选精排依赖（torch + transformers）
 │   └── Dockerfile
 └── llmops-frontend/
-    ├── src/views/              # ChatStudio / PromptManager / KnowledgeBase / runlogs
+    ├── src/nova/               # Nova 智控台（NovaShell / NovaChat / InsightPanel / NovaDashboard）
+    ├── src/views/              # 经典界面（ChatStudio / PromptManager / KnowledgeBase / runlogs）
     ├── src/api/                # axios 封装 + 资源接口（含 SSE 流式客户端）
     ├── src/router/
     ├── vite.config.ts          # 含 preview.proxy 反代
@@ -347,7 +357,7 @@ RAG_HYBRID_ENABLED=true
 
 ```bash
 cd llmops-backend
-.venv\Scripts\python.exe -m pytest -q     # 160 passed
+.venv\Scripts\python.exe -m pytest -q     # 161 passed
 ```
 
 覆盖：Prompt CRUD、RAG 检索的宽候选 + 阈值过滤、chat 流程的 `rag_status` 四态判定、流式 SSE 的事件顺序 / `meta` + `sources` / 成功与失败日志、精排重排 / 阈值过滤 / 模型不可用回退、混合检索的分词 / BM25 / RRF / 索引不可用回退、精排请求级开关、Agent 5 大工具 Pydantic 校验与 AST 安全计算、HITL 审批断点保存与批准/改参/驳回恢复、死循环护栏、MCP 工具挂载与降级、`/api/agent/runs` & `/work-orders` 观测与状态流转接口，以及 120 题评测打分/门禁。前端类型检查与构建：
@@ -392,17 +402,17 @@ cd llmops-backend
 - **精排是 CPU 推理**：K=6 时单次检索 +4.3–6.2s，首次请求还要 13–16s 加载模型；未启用 CUDA / ONNX 加速。
 - **精排开关在服务器上默认不可用**：2GB 云服务器未装 torch 与权重，页面打开开关会请求精排但后端回退 cosine（`meta.rerank_available=false`，前端提示已回退）；本地要看到 `score_mode=rerank` 需按上文安装依赖与权重。
 - **cosine 单阈值无法可靠拒答**：45 条上正确题 top1 全部命中，但无答案题与正确题 top1 分数重叠（0.5808–0.6790）；`0.53` 是保召回选择，换语料需重扫。rerank 在本题库可 100% 拒掉无答案，但阈值同样是刀刃值（见上）。
-- **评测集规模有限**：75 条合成题、11 篇语料、8 条无答案问题；端到端「模型是否拒答」尚未评测（RAG 提示词允许模型在知识不足时结合通用知识补充）。
+- **评测集扩充与边界**：早期 75 题/11 篇语料已扩充为 196 篇语料、183 题检索主集、30 题端到端拒答/grounding 评测（[docs/18](docs/18.端到端拒答评测.md)、[docs/19](docs/19.数字级grounding校验.md)）与 120 题八类 Agent 评测；但仍属厂区合成与整理语料，跨行业迁移需重新标定阈值。
 - **混合检索收益有前提**：只在 dense 漏召回时生效。当前 11 篇语料上自然语言题库 dense 召回已 100%，hybrid 与 dense 指标完全相同；15 条搜索框短查询上才体现收益（recall@6 86.7%→100%），代价是纯召回模式 +8~12ms。BM25 索引建在进程内存，语料上万级需换持久化倒排。
 - **精排阈值对编号类问题偏严**：阈值 `0.76` 标定自自然语言题库，hard 题库（精确编号）精排覆盖率只有 **73.3%**、短查询题库 **46.7%**——不少题排名第 1 但分数低于阈值被过滤，换题型需重扫（[docs/06](docs/06.混合检索实验报告.md)）。
 - **流式依赖代理不缓冲**：SSE 已带 `X-Accel-Buffering: no`，nginx 默认 `proxy_buffering on` 会把增量输出压成一次性返回；服务器经 Caddy 反代，自建其它网关需关闭响应缓冲。当前也没有 SSE 心跳，开 RAG 精排时 `retrieving` 到 `meta` 之间可能数秒无输出，代理空闲超时过短会断流。
 - **流式不做断线续传**：没有 `Last-Event-ID`，刷新或断网后只能重发请求（会重新生成、重复计费）；客户端主动取消不写调用日志，生成器被取消时已生成部分不落库。
-- **流式时延尚未上报**：`first_token_ms` / `latency_ms` 只写进 `done` 与服务端日志，没有指标面板；本地一次联调的数值与冷启动说明见 [docs/07](docs/07.流式改造报告.md) 7.4。`deepseek-reasoner` 的思维链与回答分开推送，老版本 Ollama 内联的 `<think>…</think>` 只能在流结束后剥离。
+- **流式时延已落库并可视化**：`prepare` / `retrieve` / `rerank` / `llm` / `first_token` / `total` 已写入 `llm_chat_logs.timings` 并在 Nova `/dashboard` 看板与 `InsightPanel` 中展示；`deepseek-reasoner` 的思维链与回答分开推送，老版本 Ollama 内联的 `<think>…</think>` 只能在流结束后剥离。
 - **默认链路（cosine 0.53）的短板是拒答**：[docs/11](docs/11.闸门评测与入口分解报告.md) 实测，
   60 条耦合题上 full（片段级）76.7%，但 8 条无答案题有 **6 条被放行**（75%）。
   开精排能把误接受压到 0%，代价是 full 掉到 23.3%；配查询分解回到 60.0%，这是目前唯一的"双高"组合。
-- **鉴权是演示口令**，不是生产级认证方案。
-- 单机部署，无水平扩展；尚未接入 CI。
+- **鉴权是演示口令**，不是生产级 RBAC 认证方案。
+- 单机部署，无水平扩展；CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）已覆盖后端单测、`eval check` 与前端 `vue-tsc`/`vite build`，检索回归门禁需自建 Runner 挂载 MySQL/Chroma/Ollama。
 - **输入清洗只在短查询上有可测收益**：75 条题弄脏后重测，长句（exact / paraphrase / 编号）
   四种条件下全是 100%——bge-m3 对轻度噪声本来就鲁棒；唯一掉指标的是搜索框短查询
   （heavy 下 hit@3 73.3% → 86.7%、MRR 0.606 → 0.689），清洗后回到干净基线。
@@ -421,12 +431,14 @@ cd llmops-backend
 - [x] 扩充评测集验证泛化性（196 篇语料 / 183 题检索 + 30 题 E2E + 120 题八类 Agent 评测）
 - [x] 多步运维 Agent + 原生 `tool_calls` + HITL 写操作审批拦截与断点恢复（P0）
 - [x] 全链路 Trace 可观测、工单台账状态流转与 MCP Stdio 外部工具扩展（P1）
+- [x] Agent 安全护栏与写操作精准度优化（入口注入/越权确定性拦截 + 提示词/工具描述收紧）
+- [x] TTFT / 阶段耗时落库与可视化看板（`ChatLog.timings` + Nova `/dashboard` + 实时链路洞察）
+- [x] GitHub Actions CI：后端 `pytest` + `eval check` + 前端 `vue-tsc` + `vite build`
+- [x] 补充 Nova 智控台与运维看板界面截图
 - [ ] 精排加速：CUDA / ONNX Runtime / 更小模型（CPU 上目前约 4.8s/次）
 - [ ] 按题型分别标定精排阈值（自然语言 / 编号 / 短查询），或用 top1-top2 相对间隔替代绝对阈值
 - [ ] SSE 心跳与断线重连（Last-Event-ID 或明确的「连接已断开」提示）
-- [ ] TTFT / 分片间隔的指标上报
-- [ ] GitHub Actions：pytest + vue-tsc
-- [ ] 补充界面截图与在线 Demo
+- [ ] 最小可用 RBAC 权限模型（区分普通运维员与审批管理员）与后端聚合看板接口
 
 ## 文档
 

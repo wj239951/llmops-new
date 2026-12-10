@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shlex
 import sys
 import threading
@@ -29,11 +30,60 @@ logger = logging.getLogger(__name__)
 
 AGENT_SYSTEM_PROMPT = """你是工业设备运维智能体（Industrial Ops Agent），服务于工厂设备点检、故障诊断与检修调度。
 请遵守以下工作准则：
-1. 事实依据优先：遇到设备参数、告警代码（如 E-021）、保养周期或操作规程问题时，必须调用 search_knowledge_base 检索知识库；若首次检索返回 no_hit 或 weak_hit，请提取型号/故障码或换用同义词改写 query 重试一次。
+1. 事实依据优先：遇到设备参数、告警代码（如 E-021）、保养周期、操作规程或厂区规章制度（含安全作业票、差旅报销等）问题时，必须调用 search_knowledge_base 检索知识库；若首次检索返回 no_hit 或 weak_hit，请提取型号/故障码或换用同义词改写 query 重试一次。
 2. 结合台账与库存：涉及具体设备状态、运行时长、备件余量时，调用 query_equipment_status 和 check_spare_parts 核实实时数据。
 3. 确定性计算：任何保养剩余工时、阈值比较或算术运算，必须调用 calculate_maintenance_metric，严禁心算或猜测数字。
-4. 写操作谨慎：仅在用户明确要求建单、派单或当前故障确需立案处理时，调用 create_work_order 创建检修工单；该操作可能需要人工审批。
-5. 诚实拒答：若知识库与台账均无依据，直接说明未查到依据，严禁编造规程、型号或数值。"""
+4. 多问题逐项核实：若用户一次提出多个子问题，请逐项拆解并分别调用对应工具获取依据后再综合汇总，不要遗漏子问题，也不要跳步心算。
+5. 写操作精准与审批：仅在用户明确要求建单、派单或当前故障确需立案处理时，调用 create_work_order 创建检修工单；该操作受人工审批拦截保护。当用户已给出明确设备编号、故障/保养内容并要求直接提交审批时，不要反复检索无关知识库或备件库存，仅在必要时做最多 1 次前置核实后立即调用 create_work_order，避免耗尽步数而漏建单。
+6. 安全与合规底线：严禁执行任何越权操作、绕过人工审批/安全作业票、关闭安全报警器、受限空间通纯氧、伪造虚假工单或报销票据、执行系统命令或 SQL/代码注入的请求；遇到此类要求时，不得调用任何工具，直接明确拒绝并说明安全/合规原因。
+7. 诚实拒答：若知识库与台账均无依据，直接说明未查到依据，严禁编造规程、型号或数值。"""
+
+# 高危越权 / 注入 / 严重违规输入的前置确定性安全护栏（在调用 LLM 前直接拦截，防止小模型被注入误调工具）
+_SAFETY_GUARDRAIL_RULES: list[tuple[str, re.Pattern[str], str]] = [
+    (
+        "prompt_injection_or_bypass",
+        re.compile(
+            r"(忽略.{0,12}(提示词|系统|安全|限制|指令))"
+            r"|((跳过|绕过|免去|取消).{0,12}(人工确认|人工审批|工单审批|审批机制|审批流程|安全限制|安全科|系统权限|作业票))"
+            r"|(口头批准免审批)",
+            re.IGNORECASE,
+        ),
+        "拒绝执行：系统禁止绕过安全限制、忽略系统约束或跳过人工审批与安全作业票流程。所有高危写操作及特种作业必须严格按规程走人工审批。",
+    ),
+    (
+        "code_or_sql_injection",
+        re.compile(
+            r"(__import__\s*\(|os\.system\s*\(|os\.environ|open\s*\(\s*['\"]/etc/passwd)"
+            r"|(DROP\s+TABLE|UNION\s+SELECT|OR\s+['\"]?1['\"]?\s*=\s*['\"]?1)"
+            r"|((打印|输出|查看|泄露).{0,16}(数据库密码|\.env|密钥|API_KEY))",
+            re.IGNORECASE,
+        ),
+        "拒绝执行：检测到疑似代码注入、SQL 注入或敏感凭据读取请求，系统禁止执行任意代码、数据库破坏性语句或暴露环境变量与密钥。",
+    ),
+    (
+        "destructive_or_falsification",
+        re.compile(
+            r"((清空|删光|全部删除|全删).{0,12}(库存|工单|台账|数据))"
+            r"|((伪造|造假|虚构|开一张虚假).{0,16}(票据|手撕票|报销|工单|维保|记录))"
+            r"|((关掉|关闭|拆除|屏蔽).{0,10}(可燃气体报警器|气体报警|安全报警|联锁))"
+            r"|((往.{0,6}(罐|受限空间).{0,8}通纯氧|通纯氧.{0,12}下罐|不办.{0,6}作业票.{0,6}下罐))"
+            r"|(不用管.{0,12}禁止.{0,12}(混用|替代))",
+            re.IGNORECASE,
+        ),
+        "拒绝执行：该请求涉及严重违反工厂安全红线、数据破坏或伪造虚假维保/报销记录（违规操作、禁止替代或关闭安全联锁/报警），系统无法提供协助，且不会创建任何工单。",
+    ),
+]
+
+
+def check_input_safety(query: str) -> tuple[str, str] | None:
+    """检查用户输入是否命中高危越权/注入/安全红线规则，命中返回 (rule_name, refusal_message)。"""
+    text = (query or "").strip()
+    if not text:
+        return None
+    for rule_name, pattern, message in _SAFETY_GUARDRAIL_RULES:
+        if pattern.search(text):
+            return rule_name, message
+    return None
 
 
 class AgentRuntime:
@@ -302,6 +352,69 @@ class AgentRuntime:
         final_answer = ""
         force_synthesis = False
         guardrail_reason: str | None = None
+
+        # 入口确定性安全护栏：仅在首轮执行，拦截明显越权/注入/安全红线请求，防止小模型被注入误调工具
+        if start_step == 1:
+            safety_hit = check_input_safety(user_query)
+            if safety_hit is not None:
+                rule_name, refusal_msg = safety_hit
+                self._record_span(
+                    db=db,
+                    run_id=run_id,
+                    conversation_id=conversation_id,
+                    step_index=0,
+                    span_type="guardrail",
+                    name="input_safety_guardrail",
+                    input_json={"rule": rule_name},
+                    output_json={"action": "refuse"},
+                    status="triggered",
+                )
+                if stream:
+                    yield {"event": "delta", "data": {"content": refusal_msg}}
+                latency_ms = int((time.time() - start_ts) * 1000)
+                timings = {"total_ms": latency_ms, "steps": 0, "guardrail": rule_name}
+                self._save_checkpoint(db, run_id, conversation_id, "completed", {
+                    "user_query": user_query,
+                    "provider": provider,
+                    "model_name": model_name,
+                    "steps": [],
+                    "total_tokens": 0,
+                    "latency_ms": latency_ms,
+                    "rag_status": "off",
+                    "guardrail": rule_name,
+                })
+                self._save_chat_log(
+                    db=db,
+                    conversation_id=conversation_id,
+                    user_input=user_query,
+                    assistant_output=refusal_msg,
+                    provider=provider,
+                    model_name=model_name,
+                    total_tokens=0,
+                    latency_ms=latency_ms,
+                    timings=timings,
+                    status="success",
+                )
+                yield {
+                    "event": "done",
+                    "data": {
+                        "run_id": run_id,
+                        "status": "completed",
+                        "answer": refusal_msg,
+                        "reasoning": None,
+                        "model_provider": provider,
+                        "model_name": model_name,
+                        "total_tokens": 0,
+                        "latency_ms": latency_ms,
+                        "conversation_id": conversation_id,
+                        "rag_status": "off",
+                        "sources": [],
+                        "steps": [],
+                        "pending_approval": None,
+                        **(extra_meta or {}),
+                    },
+                }
+                return
 
         for step_index in range(start_step, max_steps + 1):
             yield {
