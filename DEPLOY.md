@@ -1,13 +1,12 @@
 # LLMOps 平台迁移部署说明
 
-> 本文件写给**目标电脑上的 AI / 部署人**。按顺序执行即可跑起来，每步都给了"应该看到什么"。
-> 项目：工业 LLMOps 平台（FastAPI + Vue3 + MySQL + Ollama RAG）。
-> 打包来源机：`C:\Users\lenovo\Desktop\py\first_project\backend`（后端）+ `C:\Users\lenovo\Desktop\LLOPMS\frontend`（前端），打包日期 2026-10-17。
-> **本包已在源机上用 Docker 完整跑通一遍**（含数据库导入、向量重建、RAG 问答），实测记录见文末第八节。
+> 本文档用于指导在新环境中完成部署与自检，按顺序执行即可，每步均附有预期输出。
+> 项目：工业 LLMOps 平台（FastAPI + Vue3 + MySQL + Ollama / 云端模型通道）。
+> **本文档步骤已在 Docker 环境下完整验证一遍**（含数据库导入、向量重建、RAG 问答），实测记录见文末第八节。
 
 ---
 
-## 〇、本机（Administrator / 2026-10-17）实际采用的部署方式：原生，不用 Docker
+## 〇、Windows 原生部署方式（无需 Docker）
 
 本机未装 Docker Desktop，且 WSL2 功能为 Disabled（启用需重启），所以第三节的 `docker compose` 路线没有执行。
 改为直接用宿主机已有组件，功能与 Docker 版等价，差异如下：

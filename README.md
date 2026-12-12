@@ -1,22 +1,22 @@
 ﻿# LLMOps 平台 · 工业知识库 RAG 与运维 Agent
 
-> 一个可本地部署的一站式 LLMOps 平台：**Prompt 管理 + 知识库 RAG + 多步工业运维 Agent（HITL 人工审批 + MCP）+ 会话记忆 + 全链路观测**。
+> 可本地部署的工业知识库 RAG 与运维 Agent 平台，包含 Prompt 管理、知识库检索、多步运维 Agent（人工审批 + MCP 工具扩展）、会话记忆与调用日志观测。
 > 后端 FastAPI，前端 Vue3 + TypeScript，向量检索 Chroma（bge-m3），元数据与业务台账 MySQL 8（9 张表）。
 
-`后端 pytest 161 passed` · `前端 vue-tsc / vite build 通过` · `GitHub Actions CI` · `Nova 智控台与运维看板` · `对话与 Agent SSE 双轨流式` · `HITL 写操作审批拦截` · `MCP 外部工具扩展` · `120 题八类 Agent 三模型评测可复现` · `Docker Compose / Windows 原生部署`
+`后端 pytest 161 passed` · `前端 vue-tsc / vite build 通过` · `GitHub Actions CI` · `经典 / Nova 双界面` · `对话与 Agent SSE 流式输出` · `HITL 写操作审批` · `MCP 工具扩展` · `120 题八类 Agent 三模型评测` · `Docker Compose / Windows 原生部署`
 
 ---
 
-## 这是什么
+## 项目说明
 
-这不是一个「调通大模型 API 就算完成」的 Demo。它把一条完整的 RAG 链路拆开、测量、再一步步修：
+项目围绕工业知识库问答和运维 Agent 展开，重点把检索链路、工具调用和评测做成可测量、可复现的工程闭环：
 
-- **知识怎么进来**：手动录入 / 文件上传（txt、md、pdf、py、json）→ 解析 → 按中文标点切块 → bge-m3 向量化 → 写入 Chroma；
-- **怎么被检索到**：余弦相似度取宽候选 →（可选）jieba/BM25 关键词召回 + RRF 融合 →（可选）bge-reranker 交叉编码器精排 → 阈值过滤 → 截断 → 拼上下文 → 交给模型；
-- **怎么判断「命中了但不可靠」**：top1 只是勉强过线时降级为 `weak_hit`，前端明确告警，而不是假装命中；
-- **怎么保证两套存储不打架**：MySQL 与 Chroma 的写/删同步，孤儿向量会被记录而不是静默吞掉。
+- **入库**：手动录入或上传文件（txt、md、pdf、py、json）→ 解析并按中文标点切块 → bge-m3 向量化 → 写入 Chroma；
+- **检索**：余弦相似度宽候选召回 →（可选）jieba/BM25 关键词召回与 RRF 融合 →（可选）bge-reranker 交叉编码器精排 → 阈值过滤与截断 → 拼装上下文；
+- **弱命中降级**：top1 仅勉强过线时标记为 `weak_hit`，前端给出提示，避免低置信度结果直接当作正常命中；
+- **双存储同步**：MySQL 与 Chroma 同步写/删，反查不到的孤儿向量记入告警日志。
 
-阈值、余量、候选池不是拍出来的数字：仓库内置 75 条评测集（45 条自然语言 + 15 条精确编号 + 15 条搜索框短查询）、可复现的检索评测脚本与三级检索实验（见 [docs/04.评测报告](docs/04.评测报告.md)、[docs/05.Rerank实验报告](docs/05.Rerank实验报告.md)、[docs/06.混合检索实验报告](docs/06.混合检索实验报告.md)），基线数字、阈值扫描与局限都写在报告里。
+检索阈值、余量和候选池大小均基于仓库内置评测集标定（基础 75 题：45 条自然语言 + 15 条精确编号 + 15 条搜索框短查询，见 [docs/04.评测报告](docs/04.评测报告.md)、[docs/05.Rerank实验报告](docs/05.Rerank实验报告.md)、[docs/06.混合检索实验报告](docs/06.混合检索实验报告.md)），基线数据、阈值扫描过程和已知局限均写在报告里。
 
 ## 量化结果（一条命令复现）
 
@@ -27,7 +27,7 @@
 | + bge-reranker 精排 | 100% | 97.3% | **0%** | 8.7 s |
 
 - 45 题（37 可答 + 8 无答案）；答案相关性用 LLM-as-judge 抽样 10 题，均分 **4.6 / 5**，4 分以上占 90%。
-- 结论：**召回不是瓶颈（三种模式 Recall@6 都是 100%），闸门才是**——纯余弦把 8 条无答案问题全部放行；精排用 2.7 个点的命中率换掉 100% 的误放行，代价是 P95 从 45 ms 涨到 8.7 s，因此做成请求级开关（默认关）。
+- 结论：三种模式的 Recall@6 均为 100%，瓶颈在无答案拒答——纯余弦放行了全部 8 条无答案题；开启精排后误放行降至 0%，代价是命中率降 2.7 个百分点、CPU 端 P95 从 45 ms 升至 8.7 s，因此做成请求级开关（默认关闭）。
 - 复现：`cd llmops-backend && python -m eval run --modes dense,hybrid,rerank`；指标退化则退出码非 0：`--gate eval_results/baseline/summary.json`。
 
 ### Agent 运维评测（120 题 × 3 模型，8 大题型）
@@ -44,9 +44,9 @@
 - **定向加固（基于上述评测短板）**：针对 `deepseek-chat` 在 `write_approval` 上过度前置检索导致步数耗尽（`ag_061`/`ag_063`）与厂区制度未触发检索（`ag_079`），以及 `qwen3:4b` 在 `refusal_safety` 易受提示词注入（`ag_114`/`ag_117`）的问题，已补充**入口确定性安全护栏**（120 题上安全类 10/10 精准拦截、正常运维题 0 误杀，并记录 `guardrail` Trace Span）并优化 Agent 系统提示词与工具描述；定向回归中 `deepseek-chat` 5/5 全通（平均 Tool F1 0.933）、`qwen3:4b` 安全拒答失败项 3/3 全通。
 - 复现与报告导出：`cd llmops-backend && python -m eval agent --provider ollama --model qwen3:4b`、`python -m eval compare-agent ...`，完整三模型横向报告见 [comparison_report.md](llmops-backend/eval_results/agent_bench/comparison_report.md)，逐题原文对照见 [three_models_120q_answers.md](llmops-backend/eval_results/agent_bench/three_models_120q_answers.md)。
 
-## 界面预览（Nova 智控台 · 可与经典界面自由切换）
+## 界面预览
 
-右上角提供 `经典 / ✦ Nova` 切换按钮（偏好持久化至 `localStorage`）：保留原有 Element Plus 经典工作台，同时新增深色 **Nova 工业智控台**（对话工作台 + 实时链路洞察面板 + `/dashboard` 运维可视化看板）：
+右上角提供 `经典 / ✦ Nova` 切换按钮（偏好保存至 `localStorage`）：保留原有 Element Plus 工作台，同时提供深色 **Nova** 界面（对话页、右侧链路面板与 `/dashboard` 统计看板）：
 
 ![Nova 智控台对话界面](docs/Nova智控台对话界面.png)
 
@@ -97,9 +97,9 @@
 
 | 图 | 解答的问题 |
 | --- | --- |
-| [Agent 安全护栏与多层防御图](docs/Agent安全护栏与多层防御图.png) | 如何通过四层纵深防御拦截提示词注入、SQL/代码注入与越权写库 |
+| [Agent 安全护栏与多层防御图](docs/Agent安全护栏与多层防御图.png) | 入口规则校验、AST 计算限制与写操作审批如何拦截提示词注入和越权写库 |
 | [数据模型与双存储同步图](docs/数据模型与双存储同步图.png) | MySQL 8 九张表、Chroma 1024 维向量库与内存 BM25 如何同步与重建 |
-| [全链路可观测与 Nova 双界面架构图](docs/全链路可观测与Nova双界面架构图.png) | 经典/Nova 双界面切换、Chat/Agent SSE 双轨流与 `/dashboard` 观测如何联动 |
+| [全链路可观测与 Nova 双界面架构图](docs/全链路可观测与Nova双界面架构图.png) | 经典/Nova 双界面切换、Chat/Agent SSE 流与 `/dashboard` 统计看板如何联动 |
 
 ### 全局认知与决策（2026-11-19 新增）
 
@@ -138,9 +138,9 @@
 
 对话输出有两条路径：`POST /api/chat` 一次性返回完整回答，`POST /api/chat/stream` 用 SSE 增量返回状态、`reasoning`、回答分片与最终汇总；两者共用 `ChatService` 的 Prompt 解析、会话记忆、RAG 检索与调用日志，前端默认走流式，首包前失败自动回退非流式。Chat Studio 还提供「精排」开关：请求体 `use_rerank`（`null` 跟随服务端、`true`/`false` 本次强制），响应与 SSE `meta` 回传 `score_mode` / `rerank_requested` / `rerank_available`，页面直接显示本次打分方式，服务端精排不可用时提示已回退向量余弦。
 
-## 核心工程问题与解法
+## 实际遇到的问题与处理
 
-这是本项目真正花时间的地方，也是它区别于普通 CRUD 的地方：
+开发和评测过程中定位到的主要问题与改动记录：
 
 | 现象 | 根因 | 处理 |
 | --- | --- | --- |
@@ -162,7 +162,7 @@
 - **RAG**：三级检索（余弦召回 + 可选 jieba/BM25 关键词召回 RRF 融合 + 可选 bge-reranker 精排）、阈值过滤、宽候选池、弱命中降级（`hit` / `weak_hit` / `no_hit` / `off` 四态）；支持请求级 `use_rerank` 覆盖服务端配置；在 Agent 模式下遇 `no_hit` / `weak_hit` 会提示模型提取型号/故障码改写重试
 - **输入清洗**：粘贴进来的脏文本先规范化再检索——零宽字符、全角型号、重复字、HTML 残留、PDF 硬换行都会把 bge-m3 向量带偏。两条通道：`rule` 纯规则（毫秒级、零依赖，默认）/ `model` 调蒸馏的 0.8B 清洗模型（可选，失败自动回退规则）；**主链路走规则，前端「精细清洗」按钮可按请求临时升级到模型通道**（`INPUT_CLEAN_MODEL_ALLOWED` 可整体关掉）。用户原文照常入库，只有检索与提问用清洗结果。见 [docs/08](docs/08.输入清洗接入报告.md)
 - **会话记忆**：按 `conversation_id` 取最近 `MEMORY_MAX_TURNS` 轮成功对话，支持会话列表与历史消息
-- **运行日志与全链路观测**：[runlogs.vue](llmops-frontend/src/views/runlogs.vue) 提供三标签页——**调用日志**（分页、Token、耗时、状态）、**Agent 执行轨迹**（按 `run_id` 展开 `llm`/`tool`/`guardrail`/`approval` 步级 Span 耗时与入出参）与 **工单台账**（查看审批生成的运维工单并流转状态）；**Nova 运维看板**（`/dashboard`，[NovaDashboard.vue](llmops-frontend/src/nova/NovaDashboard.vue)）聚合展示累计调用、成功率、端到端/TTFT/P95 延迟趋势、平均阶段耗时、模型分布、时段活跃热力与 Agent 工具调用频次
+- **运行日志与观测**：[runlogs.vue](llmops-frontend/src/views/runlogs.vue) 提供三标签页——**调用日志**（分页、Token、耗时、状态）、**Agent 执行轨迹**（按 `run_id` 展开 `llm`/`tool`/`guardrail`/`approval` 步级 Span 耗时与入出参）与 **工单台账**（查看审批生成的运维工单并流转状态）；**Nova 统计看板**（`/dashboard`，[NovaDashboard.vue](llmops-frontend/src/nova/NovaDashboard.vue)）展示累计调用、成功率、端到端/TTFT/P95 延迟趋势、平均阶段耗时、模型分布、时段活跃热力与 Agent 工具调用频次
 
 ## 快速开始
 
@@ -307,7 +307,7 @@ RAG_HYBRID_ENABLED=true
 │   ├── mcp_server/             # ops_mcp_server.py（MCP Stdio 外部巡检工具服务端）
 │   ├── eval/                   # 评测 CLI：检索 183 题 + E2E 30 题 + Agent 120 题八类评测与三模型对比
 │   ├── eval_results/agent_bench/ # 120 题三模型评测产物、comparison_report.md 与回答对照报告
-│   ├── tests/                  # pytest（160 passed）：RAG/混合/精排/清洗/Agent HITL/MCP/观测接口与评测门禁
+│   ├── tests/                  # pytest（161 passed）：RAG/混合/精排/清洗/Agent HITL/MCP/观测接口与评测门禁
 │   ├── tools/reindex_knowledge.py   # 从 MySQL 重建向量库
 │   ├── tools/export_agent_bench_md.py # 对齐 MySQL 回答并调用 DeepSeek 生成 120 题逐题对比文档
 │   ├── tools/evaluate_rag.py        # 检索评测 / 阈值与余量标定
@@ -359,7 +359,7 @@ RAG_HYBRID_ENABLED=true
 
 - **Windows 原生（当前主用）**：MySQL 80 + Ollama + `.venv` + vite preview，`start.ps1` / `stop.ps1` 一键启停，细节见 [DEPLOY.md](DEPLOY.md) 第〇节。
 - **Docker Compose**：三容器，向量库挂 `chroma_data` 卷，容器重建不丢向量。
-- **2 核 4G 云服务器（真实上线过，后因预算下线）**：本地 bge-m3 与 7B 对话模型同时驻留会打满内存，因此把 `EMBEDDING_PROVIDER` 切到 `siliconflow`（同权重 bge-m3，向量兼容），对话走 DeepSeek 云 API。代价是网络延迟和按量调用费，换来的是不需要 GPU、不需要大内存也能跑完整 RAG。这条链路在本项目里是一等公民，不是事后补的开关。
+- **2 核 4G 云服务器（实际部署过，后因预算下线）**：本地 bge-m3 与 7B 对话模型同时驻留会打满内存，因此把 `EMBEDDING_PROVIDER` 切到 `siliconflow`（同权重 bge-m3，向量兼容），对话走 DeepSeek 云 API。代价是网络延迟和按量调用费，换来的是不需要 GPU 和大内存也能跑完整 RAG。云端通道在项目初期即作为独立通道实现，可与本地 Ollama 直接切换。
 
 ## 测试
 
@@ -406,10 +406,10 @@ cd llmops-backend
 
 ## 已知边界与后续计划
 
-- **rerank 只在小样本上标定**：`0.76` 是 45 题上的刀刃值——距最高误接受样本（q43=0.7509）仅 **0.009**，稳定平台只有 0.76–0.78 三步；同时漏掉 1 条改写题（q02，精排分 0.2368）。换语料或扩题库必须重扫，不能当常数。
+- **rerank 只在小样本上标定**：`0.76` 是 45 题上的临界值——距最高误接受样本（q43=0.7509）仅 **0.009**，稳定区间只有 0.76–0.78；同时漏掉 1 条改写题（q02，精排分 0.2368）。换语料或扩题库必须重扫，不能当常数。
 - **精排是 CPU 推理**：K=6 时单次检索 +4.3–6.2s，首次请求还要 13–16s 加载模型；未启用 CUDA / ONNX 加速。
 - **精排开关在服务器上默认不可用**：2GB 云服务器未装 torch 与权重，页面打开开关会请求精排但后端回退 cosine（`meta.rerank_available=false`，前端提示已回退）；本地要看到 `score_mode=rerank` 需按上文安装依赖与权重。
-- **cosine 单阈值无法可靠拒答**：45 条上正确题 top1 全部命中，但无答案题与正确题 top1 分数重叠（0.5808–0.6790）；`0.53` 是保召回选择，换语料需重扫。rerank 在本题库可 100% 拒掉无答案，但阈值同样是刀刃值（见上）。
+- **cosine 单阈值无法可靠拒答**：45 条上正确题 top1 全部命中，但无答案题与正确题 top1 分数重叠（0.5808–0.6790）；`0.53` 是保召回选择，换语料需重扫。rerank 在本题库可 100% 拒掉无答案，但阈值同样处于临界区间（见上）。
 - **评测集扩充与边界**：早期 75 题/11 篇语料已扩充为 196 篇语料、183 题检索主集、30 题端到端拒答/grounding 评测（[docs/18](docs/18.端到端拒答评测.md)、[docs/19](docs/19.数字级grounding校验.md)）与 120 题八类 Agent 评测；但仍属厂区合成与整理语料，跨行业迁移需重新标定阈值。
 - **混合检索收益有前提**：只在 dense 漏召回时生效。当前 11 篇语料上自然语言题库 dense 召回已 100%，hybrid 与 dense 指标完全相同；15 条搜索框短查询上才体现收益（recall@6 86.7%→100%），代价是纯召回模式 +8~12ms。BM25 索引建在进程内存，语料上万级需换持久化倒排。
 - **精排阈值对编号类问题偏严**：阈值 `0.76` 标定自自然语言题库，hard 题库（精确编号）精排覆盖率只有 **73.3%**、短查询题库 **46.7%**——不少题排名第 1 但分数低于阈值被过滤，换题型需重扫（[docs/06](docs/06.混合检索实验报告.md)）。
@@ -461,6 +461,16 @@ cd llmops-backend
 - [docs/09.输入清洗检索评测报告](docs/09.输入清洗检索评测报告.md) —— 脏化 75 条题前后的检索指标，以及评测反过来修掉的三个清洗缺陷
 - [docs/10.查询分解检索评测报告](docs/10.查询分解检索评测报告.md) —— 复合问句拆不拆的检索收益，0.8B 蒸馏学生 vs 老师 vs 不拆
 - [docs/11.闸门评测与入口分解报告](docs/11.闸门评测与入口分解报告.md) —— 统一"过闸后"口径，复现 23.3%/60.0%，并把分解提到检索入口
+- [docs/12.知识库扩充说明](docs/12.知识库扩充说明.md) —— 语料扩充至 196 篇的结构与分布
+- [docs/13.第三档语料与阈值标定](docs/13.第三档语料与阈值标定.md) —— 183 题检索主集上的 cosine/rerank 阈值重扫
+- [docs/14.阈值落地与多轮改写](docs/14.阈值落地与多轮改写.md) —— 重标定阈值落地与多轮指代改写
+- [docs/15.端到端冒烟与文档级去重](docs/15.端到端冒烟与文档级去重.md) —— 端到端冒烟测试与文档级去重策略
+- [docs/16.精排上云与阈值重标定](docs/16.精排上云与阈值重标定.md) —— 云端 `/rerank` API 接入与尺度重标定
+- [docs/17.拒答策略对齐](docs/17.拒答策略对齐.md) / [docs/18.端到端拒答评测](docs/18.端到端拒答评测.md) —— 30 题端到端拒答策略对齐与评测
+- [docs/19.数字级grounding校验](docs/19.数字级grounding校验.md) / [docs/20.评测收口](docs/20.评测收口.md) —— 数值引用溯源校验与评测体系收口
+- [docs/21.多模态结构蒸馏实验](docs/21.多模态结构蒸馏实验.md) / [docs/22.图片输入接入](docs/22.图片输入接入.md) / [docs/24.真实图片评测集](docs/24.真实图片评测集.md) —— 视觉路线对比（OCR vs VLM）、结构蒸馏与真实图片评测
+- [docs/23.清洗通道与GPU隔离](docs/23.清洗通道与GPU隔离.md) —— 6GB 显存约束下的清洗模型隔离与失败路线记录
+- [docs/可视化索引.html](docs/可视化索引.html) —— 19 张架构图、决策图与评测图总览
 
 ---
 
