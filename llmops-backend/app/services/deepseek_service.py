@@ -1,6 +1,24 @@
-# 调用 DeepSeek 官方 API（兼容 OpenAI SDK）。
+# 调用 DeepSeek 官方 API（兼容 OpenAI SDK，线程安全复用 HTTP Keep-Alive 连接池）。
+import threading
 from openai import OpenAI
 from app.core.config import settings
+
+_CLIENT_LOCK = threading.Lock()
+_SHARED_CLIENTS: dict[tuple[str, str], OpenAI] = {}
+
+
+def _get_deepseek_client() -> OpenAI:
+    key = (settings.DEEPSEEK_API_KEY, settings.DEEPSEEK_BASE_URL)
+    client = _SHARED_CLIENTS.get(key)
+    if client is not None:
+        return client
+    with _CLIENT_LOCK:
+        client = _SHARED_CLIENTS.get(key)
+        if client is None:
+            client = OpenAI(api_key=key[0], base_url=key[1], max_retries=2)
+            _SHARED_CLIENTS[key] = client
+        return client
+
 
 class DeepSeekService:
     def chat(self, query: str, system_prompt: str, model_name: str | None = None,
@@ -9,7 +27,7 @@ class DeepSeekService:
         if not settings.DEEPSEEK_API_KEY or settings.DEEPSEEK_API_KEY == "your_deepseek_api_key":
             raise ValueError("DEEPSEEK_API_KEY 未配置，请在 backend/.env 中填写真实 DeepSeek Key。")
         model = model_name or settings.DEEPSEEK_MODEL
-        client = OpenAI(api_key=settings.DEEPSEEK_API_KEY, base_url=settings.DEEPSEEK_BASE_URL)
+        client = _get_deepseek_client()
 
         # 会话记忆：system -> 历史(用户/助手) -> 当前问题
         messages = [{"role": "system", "content": system_prompt}]
@@ -52,7 +70,7 @@ class DeepSeekService:
         if not settings.DEEPSEEK_API_KEY or settings.DEEPSEEK_API_KEY == "your_deepseek_api_key":
             raise ValueError("DEEPSEEK_API_KEY 未配置，请在 backend/.env 中填写真实 DeepSeek Key。")
         model = model_name or settings.DEEPSEEK_MODEL
-        client = OpenAI(api_key=settings.DEEPSEEK_API_KEY, base_url=settings.DEEPSEEK_BASE_URL)
+        client = _get_deepseek_client()
 
         messages = [{"role": "system", "content": system_prompt}]
         for msg in history or []:
@@ -112,7 +130,7 @@ class DeepSeekService:
         if not settings.DEEPSEEK_API_KEY or settings.DEEPSEEK_API_KEY == "your_deepseek_api_key":
             raise ValueError("DEEPSEEK_API_KEY 未配置，请在 backend/.env 中填写真实 DeepSeek Key。")
         model = model_name or settings.DEEPSEEK_MODEL
-        client = OpenAI(api_key=settings.DEEPSEEK_API_KEY, base_url=settings.DEEPSEEK_BASE_URL)
+        client = _get_deepseek_client()
 
         kwargs: dict = {
             "model": model,
@@ -158,7 +176,7 @@ class DeepSeekService:
         if not settings.DEEPSEEK_API_KEY or settings.DEEPSEEK_API_KEY == "your_deepseek_api_key":
             raise ValueError("DEEPSEEK_API_KEY 未配置，请在 backend/.env 中填写真实 DeepSeek Key。")
         model = model_name or settings.DEEPSEEK_MODEL
-        client = OpenAI(api_key=settings.DEEPSEEK_API_KEY, base_url=settings.DEEPSEEK_BASE_URL)
+        client = _get_deepseek_client()
 
         kwargs: dict = {
             "model": model,

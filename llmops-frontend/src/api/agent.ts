@@ -123,6 +123,7 @@ async function consumeAgentSse(
 
   if (resp.status === 401) {
     localStorage.removeItem('token')
+    localStorage.removeItem('auth_user')
     location.reload()
     throw new Error('登录已过期，请重新登录')
   }

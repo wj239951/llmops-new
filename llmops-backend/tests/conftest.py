@@ -44,6 +44,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 # 确保模型注册到 Base.metadata（和 database.init_db 里 import 的一致）
+import app.models.user  # noqa: E402,F401
 import app.models.prompt  # noqa: F402,F401
 import app.models.knowledge  # noqa: E402,F401
 import app.models.chat_log  # noqa: E402,F401

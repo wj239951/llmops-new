@@ -1,17 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Agent 路由：工具发现、同步/流式运行、HITL 审批恢复、执行轨迹与工单查询。"""
+"""Agent 路由：工具发现、同步/流式运行、HITL 审批恢复、执行轨迹与工单查询（全链路多用户隔离）。"""
 from __future__ import annotations
 
+import contextlib
 import json
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.agent.runtime import AgentRuntime
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.security import CurrentUser, get_current_user
 from app.models.ops import AgentCheckpoint, AgentTraceSpan, WorkOrder
 from app.schemas.agent import (
     AgentApprovalRequest,
@@ -23,9 +25,11 @@ from app.schemas.agent import (
     WorkOrderOut,
     WorkOrderStatusUpdate,
 )
+from app.services.chat_service import ChatService
 
 router = APIRouter(prefix="/agent", tags=["Agent"])
 runtime = AgentRuntime()
+_chat_svc = ChatService()
 
 SSE_HEADERS = {
     "Cache-Control": "no-cache",
@@ -44,6 +48,22 @@ def _ensure_enabled() -> None:
         raise HTTPException(status_code=503, detail="Agent 功能当前已在服务端禁用")
 
 
+def _owner_clause(col, user_id: int | None):
+    return col.is_(None) if user_id is None else (col == user_id)
+
+
+@contextlib.contextmanager
+def _stream_db_session(request: Request):
+    provider = request.app.dependency_overrides.get(get_db, get_db)
+    gen = provider()
+    db = next(gen)
+    try:
+        yield db
+    finally:
+        with contextlib.suppress(StopIteration):
+            next(gen)
+
+
 @router.get("/tools", response_model=list[AgentToolOut])
 def list_tools():
     """返回已注册工具清单及 Schema（含是否需要人工审批标记）。"""
@@ -52,19 +72,38 @@ def list_tools():
 
 
 @router.post("/run", response_model=AgentRunResponse)
-def run_agent(req: AgentRunRequest, db: Session = Depends(get_db)):
+def run_agent(
+    req: AgentRunRequest,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
     _ensure_enabled()
-    return runtime.run(db, req)
+    return runtime.run(
+        db,
+        req,
+        user_id=current_user.id,
+        user_label=current_user.masked_account,
+    )
 
 
 @router.post("/stream")
-def stream_agent(req: AgentRunRequest, db: Session = Depends(get_db)):
+def stream_agent(
+    req: AgentRunRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
     _ensure_enabled()
+    _chat_svc.assert_conversation_access(db, req.conversation_id, current_user.id)
+    db.close()
+    uid = current_user.id
+    label = current_user.masked_account
 
     def event_source():
         try:
-            for item in runtime.run_stream(db, req):
-                yield _sse(item)
+            with _stream_db_session(request) as stream_db:
+                for item in runtime.run_stream(stream_db, req, user_id=uid, user_label=label):
+                    yield _sse(item)
         except Exception as exc:
             yield _sse({"event": "error", "data": {"message": str(exc)}})
 
@@ -72,10 +111,23 @@ def stream_agent(req: AgentRunRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/runs/{run_id}/approve", response_model=AgentRunResponse)
-def approve_agent_run(run_id: str, req: AgentApprovalRequest, db: Session = Depends(get_db)):
+def approve_agent_run(
+    run_id: str,
+    req: AgentApprovalRequest,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
     _ensure_enabled()
     try:
-        return runtime.resume(db, run_id, req.approved, req.modified_args, req.comment)
+        return runtime.resume(
+            db,
+            run_id,
+            req.approved,
+            req.modified_args,
+            req.comment,
+            user_id=current_user.id,
+            user_label=current_user.masked_account,
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -83,13 +135,44 @@ def approve_agent_run(run_id: str, req: AgentApprovalRequest, db: Session = Depe
 
 
 @router.post("/runs/{run_id}/approve/stream")
-def approve_agent_run_stream(run_id: str, req: AgentApprovalRequest, db: Session = Depends(get_db)):
+def approve_agent_run_stream(
+    run_id: str,
+    req: AgentApprovalRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
     _ensure_enabled()
+    cp = (
+        db.query(AgentCheckpoint)
+        .filter(
+            AgentCheckpoint.run_id == run_id,
+            _owner_clause(AgentCheckpoint.user_id, current_user.id),
+        )
+        .first()
+    )
+    if cp is None:
+        raise HTTPException(status_code=404, detail=f"未找到运行记录 run_id={run_id}")
+    if cp.status != "awaiting_approval":
+        raise HTTPException(status_code=409, detail=f"当前运行状态为 '{cp.status}'，无法重复审批。")
+    db.close()
+
+    uid = current_user.id
+    label = current_user.masked_account
 
     def event_source():
         try:
-            for item in runtime.resume_stream(db, run_id, req.approved, req.modified_args, req.comment):
-                yield _sse(item)
+            with _stream_db_session(request) as stream_db:
+                for item in runtime.resume_stream(
+                    stream_db,
+                    run_id,
+                    req.approved,
+                    req.modified_args,
+                    req.comment,
+                    user_id=uid,
+                    user_label=label,
+                ):
+                    yield _sse(item)
         except Exception as exc:
             yield _sse({"event": "error", "data": {"message": str(exc), "run_id": run_id}})
 
@@ -102,9 +185,12 @@ def list_agent_runs(
     page_size: int = 10,
     status: str | None = None,
     db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
-    """分页查询 Agent 运行列表，聚合 Trace Span 数、耗时、Tokens 与调用过的工具名。"""
-    q = db.query(AgentCheckpoint)
+    """分页查询当前用户的 Agent 运行列表，聚合 Trace Span 数、耗时、Tokens 与调用过的工具名。"""
+    q = db.query(AgentCheckpoint).filter(
+        _owner_clause(AgentCheckpoint.user_id, current_user.id)
+    )
     if status:
         q = q.filter(AgentCheckpoint.status == status.strip())
     total = q.count()
@@ -120,7 +206,10 @@ def list_agent_runs(
     if run_ids:
         for sp in (
             db.query(AgentTraceSpan)
-            .filter(AgentTraceSpan.run_id.in_(run_ids))
+            .filter(
+                AgentTraceSpan.run_id.in_(run_ids),
+                _owner_clause(AgentTraceSpan.user_id, current_user.id),
+            )
             .order_by(AgentTraceSpan.id.asc())
             .all()
         ):
@@ -166,13 +255,40 @@ def list_agent_runs(
 
 
 @router.get("/runs/{run_id}/traces", response_model=list[AgentTraceOut])
-def get_run_traces(run_id: str, db: Session = Depends(get_db)):
-    rows = (
-        db.query(AgentTraceSpan)
-        .filter(AgentTraceSpan.run_id == run_id)
-        .order_by(AgentTraceSpan.id.asc())
-        .all()
+def get_run_traces(
+    run_id: str,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    cp = (
+        db.query(AgentCheckpoint)
+        .filter(
+            AgentCheckpoint.run_id == run_id,
+            _owner_clause(AgentCheckpoint.user_id, current_user.id),
+        )
+        .first()
     )
+    if cp is None:
+        # 兼容无 checkpoint 但直接写过 trace 的单元测试场景，仍严格限制 user_id
+        rows = (
+            db.query(AgentTraceSpan)
+            .filter(
+                AgentTraceSpan.run_id == run_id,
+                _owner_clause(AgentTraceSpan.user_id, current_user.id),
+            )
+            .order_by(AgentTraceSpan.id.asc())
+            .all()
+        )
+    else:
+        rows = (
+            db.query(AgentTraceSpan)
+            .filter(
+                AgentTraceSpan.run_id == run_id,
+                _owner_clause(AgentTraceSpan.user_id, current_user.id),
+            )
+            .order_by(AgentTraceSpan.id.asc())
+            .all()
+        )
     return [
         {
             "id": r.id,
@@ -192,38 +308,13 @@ def get_run_traces(run_id: str, db: Session = Depends(get_db)):
     ]
 
 
-@router.patch("/work-orders/{order_no}", response_model=WorkOrderOut)
-def update_work_order_status(
-    order_no: str,
-    body: WorkOrderStatusUpdate,
-    db: Session = Depends(get_db),
-):
-    wo = db.query(WorkOrder).filter(WorkOrder.order_no == order_no.strip()).first()
-    if wo is None:
-        raise HTTPException(status_code=404, detail=f"未找到工单 {order_no}")
-    wo.status = body.status
-    wo.updated_at = datetime.utcnow()
-    db.commit()
-    db.refresh(wo)
-    return {
-        "id": wo.id,
-        "order_no": wo.order_no,
-        "equipment_code": wo.equipment_code,
-        "fault_code": wo.fault_code,
-        "title": wo.title,
-        "description": wo.description,
-        "priority": wo.priority,
-        "status": wo.status,
-        "requested_by": wo.requested_by,
-        "approved_by": wo.approved_by,
-        "created_at": wo.created_at,
-        "updated_at": wo.updated_at,
-    }
-
-
 @router.get("/work-orders", response_model=list[WorkOrderOut])
-def list_work_orders(equipment_code: str | None = None, db: Session = Depends(get_db)):
-    q = db.query(WorkOrder)
+def list_work_orders(
+    equipment_code: str | None = None,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    q = db.query(WorkOrder).filter(_owner_clause(WorkOrder.user_id, current_user.id))
     if equipment_code:
         q = q.filter(WorkOrder.equipment_code == equipment_code.strip())
     rows = q.order_by(WorkOrder.id.desc()).limit(50).all()
@@ -251,8 +342,16 @@ def update_work_order_status(
     order_no: str,
     body: WorkOrderStatusUpdate,
     db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
-    wo = db.query(WorkOrder).filter(WorkOrder.order_no == order_no.strip()).first()
+    wo = (
+        db.query(WorkOrder)
+        .filter(
+            WorkOrder.order_no == order_no.strip(),
+            _owner_clause(WorkOrder.user_id, current_user.id),
+        )
+        .first()
+    )
     if wo is None:
         raise HTTPException(status_code=404, detail=f"未找到工单 {order_no}")
     wo.status = body.status

@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
     DEEPSEEK_MODEL: str = "deepseek-chat"  # 官方模型名只有 deepseek-chat / deepseek-reasoner
     DEMO_PASSWORD: str = "demo2026"  # 演示口令（前后端一致）
+    # ---- 多用户登录与会话签名令牌 ----
+    AUTH_SECRET_KEY: str = ""
+    AUTH_TOKEN_TTL_HOURS: int = 168  # 默认 7 天有效
+    ALLOW_DEMO_PASSWORD_AUTH: bool = True  # 本地测试兼容 DEMO_PASSWORD；生产环境建议在 .env 设为 false
     MEMORY_MAX_TURNS: int = 10  # 内存最大轮数
     # RAG 分数阈值（cosine）。2026-11-17 在 196 篇 / 338 片段 / 183 题上重扫（docs/13）：
     # 0.53 覆盖率 100% 但无答案误接受 80%；0.56 覆盖仍 100%、误接受降到 71.4%，是"不丢正确片段"的上限；

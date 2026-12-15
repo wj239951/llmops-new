@@ -44,6 +44,7 @@ class WorkOrder(Base):
     __tablename__ = "ops_work_orders"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     order_no: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     equipment_code: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     fault_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -63,6 +64,7 @@ class AgentCheckpoint(Base):
     __tablename__ = "agent_checkpoints"
 
     run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     conversation_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(32), default="running", nullable=False)
     state_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -76,6 +78,7 @@ class AgentTraceSpan(Base):
     __tablename__ = "agent_traces"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     run_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     conversation_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     step_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

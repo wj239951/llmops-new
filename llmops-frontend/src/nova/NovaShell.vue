@@ -35,6 +35,17 @@
         <span class="nv-health-dot" />
         <span>{{ healthText }}</span>
       </div>
+
+      <div v-if="currentUser" class="nv-user-pill">
+        <span class="nv-user-avatar">{{ (currentUser.display_name || 'U').slice(0, 1).toUpperCase() }}</span>
+        <span class="nv-user-meta" :title="currentUser.masked_account">
+          <b>{{ currentUser.display_name }}</b>
+          <em>{{ currentUser.masked_account }}</em>
+        </span>
+        <button type="button" class="nv-logout-btn" title="退出当前账号" @click="clearAuthSession(true)">
+          退出
+        </button>
+      </div>
     </header>
 
     <div class="nv-body">
@@ -53,6 +64,7 @@ import { onBeforeUnmount, onMounted, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NovaChat from './NovaChat.vue'
 import { getChatOptions } from '../api/chat'
+import { clearAuthSession, currentUser } from '../api/auth'
 
 const route = useRoute()
 const router = useRouter()
@@ -181,11 +193,68 @@ onBeforeUnmount(() => window.clearInterval(timer))
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 28px;
-  padding: 0 200px 0 20px; /* 右侧给界面切换按钮留位 */
+  gap: 18px;
+  padding: 0 176px 0 20px; /* 右侧给界面切换按钮留位 */
   border-bottom: 1px solid var(--nv-border);
   background: rgba(6, 10, 20, 0.7);
   backdrop-filter: blur(14px);
+}
+.nv-user-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--nv-border);
+  background: rgba(15, 23, 42, 0.72);
+}
+.nv-user-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--nv-grad);
+}
+.nv-user-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  max-width: 120px;
+}
+.nv-user-meta b {
+  font-size: 11.5px;
+  color: var(--nv-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nv-user-meta em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--nv-text-mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nv-logout-btn {
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(2, 6, 23, 0.55);
+  color: var(--nv-text-dim);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.nv-logout-btn:hover {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.12);
 }
 .nv-brand {
   display: flex;

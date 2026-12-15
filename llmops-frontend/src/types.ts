@@ -1,9 +1,31 @@
 // 与后端 Pydantic schema 对齐的前端类型定义。
 // 后端序列化后日期字段是 ISO 字符串，这里统一用 string。
 
+/** 当前登录用户信息（对应 GET /api/auth/me） */
+export interface AuthUser {
+  id: number | null
+  email?: string | null
+  phone?: string | null
+  display_name: string
+  masked_account: string
+  role: string
+  is_demo?: boolean
+  created_at?: string | null
+}
+
+/** 登录/注册成功响应（对应 AuthTokenResponse） */
+export interface AuthTokenResponse {
+  access_token: string
+  token_type: string
+  expires_in: number
+  user: AuthUser
+}
+
 /** Prompt 模板（对应 PromptOut） */
 export interface Prompt {
   id: number
+  user_id?: number | null
+  is_system?: boolean
   name: string
   description: string | null
   system_prompt: string
@@ -55,6 +77,8 @@ export interface PromptPayload {
 /** 知识库文档（对应 KnowledgeOut） */
 export interface KnowledgeDocument {
   id: number
+  user_id?: number | null
+  is_system?: boolean
   title: string
   content: string
   source: string | null

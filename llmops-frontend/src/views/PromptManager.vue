@@ -27,19 +27,25 @@
             <div class="card">
                 <el-table :data="rows">
                 <el-table-column prop="id" label="ID" width="80" />
+            <el-table-column label="归属" width="120">
+                <template #default="{ row }">
+                    <el-tag v-if="row.is_system" type="info" size="small">公共模板·只读</el-tag>
+                    <el-tag v-else type="success" size="small">我的私有</el-tag>
+                </template>
+            </el-table-column>
             <el-table-column prop="name" label="名称" />
             <el-table-column prop="model_provider" label="提供商" width="130" />
             <el-table-column prop="model_name" label="模型" width="180" />
             <el-table-column prop="created_at" label="创建时间" />
 
-            <el-table-column label="操作1" width="120">
-                <template #default="{ row }"><el-button type="primary" size="small"
+            <el-table-column label="操作1" width="110">
+                <template #default="{ row }"><el-button type="primary" size="small" :disabled="!canWrite(row)"
             @click="editRow(row)">修改</el-button></template>
             </el-table-column>
 
 
-            <el-table-column label="操作2" width="120">
-                <template #default="{ row }"><el-button type="danger" size="small" @click="remove(row.id)">删除</el-button></template>
+            <el-table-column label="操作2" width="110">
+                <template #default="{ row }"><el-button type="danger" size="small" :disabled="!canWrite(row)" @click="remove(row.id)">删除</el-button></template>
             </el-table-column>
             </el-table>
             </div>
@@ -48,6 +54,7 @@
             <script setup lang="ts">
             import { computed, onMounted, reactive, ref, watch } from 'vue'
             import type { Prompt } from '../types'
+            import { currentUser } from '../api/auth'
             import { createPrompt, deletePrompt, listPrompts, updatePrompt } from '../api/prompt'//多引入updataPrompt
             const rows = ref<Prompt[]>([])
             const editingId = ref<number | null>(null)// 正在编辑的 Prompt ID
@@ -65,6 +72,10 @@
         : ['deepseek-chat', 'deepseek-reasoner']
 )
             watch(() => form.model_provider, (value) => { form.model_name = value === 'ollama' ? 'qwen3:4b' : 'deepseek-chat' })
+            function canWrite(row: Prompt) {
+              if (currentUser.value?.role === 'admin') return true
+              return !row.is_system
+            }
             async function load() { rows.value = await listPrompts() }
             async function save() { 
                 if (editingId.value) { // 修改

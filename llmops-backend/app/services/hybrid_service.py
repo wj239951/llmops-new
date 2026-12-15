@@ -1,24 +1,8 @@
 # -*- coding: utf-8 -*-
-"""混合检索：jieba / BM25 关键词召回 + bge-m3 向量召回的融合层。
-
-背景（docs/04、docs/05 的实测结论）：
-- 纯向量召回对「主题相近但没答到点上」的片段打分偏低，需要精排；
-- 但另一类查询向量召回天然不占优：精确编号 / 型号 / 数字（RL-2077、E-073、SX-12V、25m…），
-  它们靠子串是否命中区分，关键词通道更稳。
-所以把仓库里第一代 jieba 关键词检索（原实现以注释形式留在 rag_service.py）改造成
-BM25 稀疏召回，与向量召回做 RRF（Reciprocal Rank Fusion）融合，再把候选池交给
-（可选的）交叉编码器精排。
-
-设计取舍：
-- 默认关闭（RAG_HYBRID_ENABLED=false）：向量检索已经是默认主链路，混合检索是可选增强。
-- 索引构建零额外存储：直接读 Chroma collection 里已有的片段（正文 + metadata + 向量），
-  在内存里建 BM25；文档增删后由 RAGService 调用 invalidate() 触发懒重建。
-- 中文分词用 jieba.lcut_for_search（与第一代关键词检索一致）；英文/编号用正则整体保留，
-  避免 RL-2077 被切成 "rl" / "2077" 两个无区分度的词。
-- 融合只负责「进候选池」，最终排序仍交给精排或 cosine 阈值，保持阈值语义不变。
-"""
+"""混合检索：jieba / BM25 关键词召回 + bge-m3 向量召回的融合层（支持多租户 owner_id 过滤）。"""
 from __future__ import annotations
 
+import contextvars
 import logging
 import math
 import os
@@ -30,6 +14,11 @@ from dataclasses import dataclass
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# 当前检索租户上下文：None 表示仅检索公共基座（owner_id in {None, 0}），正整数 uid 表示检索公共基座 + 该用户私有文档
+current_search_user_id: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "current_search_user_id", default=None
+)
 
 _STOP_WORDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Disable_word_list.txt")
 _ZH_RE = re.compile(r"[\u4e00-\u9fff]+")
@@ -84,10 +73,17 @@ class HybridDoc:
     chunk: int | None
     content: str
     embedding: tuple[float, ...] | None = None
+    owner_id: int | None = None
+
+
+def _owner_visible(doc_owner_id: int | None, user_id: int | None) -> bool:
+    if doc_owner_id is None or doc_owner_id == 0:
+        return True
+    return user_id is not None and int(doc_owner_id) == int(user_id)
 
 
 class BM25Index:
-    """极简 BM25（Okapi），语料是 Chroma 里的全部片段。"""
+    """极简 BM25（Okapi），语料是 Chroma 里的全部片段，检索时按当前租户过滤。"""
 
     def __init__(self, docs: list[HybridDoc], k1: float = 1.5, b: float = 0.75):
         self._docs = docs
@@ -105,12 +101,15 @@ class BM25Index:
             term: math.log((n - freq + 0.5) / (freq + 0.5) + 1.0) for term, freq in df.items()
         }
 
-    def search(self, query: str, k: int) -> list[tuple[HybridDoc, float]]:
+    def search(self, query: str, k: int, user_id: int | None = None) -> list[tuple[HybridDoc, float]]:
+        effective_uid = current_search_user_id.get() if user_id is None else user_id
         q_terms = set(tokenize(query))
         if not q_terms or not self._docs:
             return []
         scored: list[tuple[float, int]] = []
         for i, tf in enumerate(self._tf):
+            if not _owner_visible(self._docs[i].owner_id, effective_uid):
+                continue
             score = 0.0
             for term in q_terms:
                 freq = tf.get(term)
@@ -137,6 +136,8 @@ def _build_docs(data: dict) -> list[HybridDoc]:
         embedding = None
         if embeddings is not None and i < len(embeddings) and embeddings[i] is not None:
             embedding = tuple(float(x) for x in embeddings[i])
+        raw_owner = meta.get("owner_id")
+        owner_id = int(raw_owner) if isinstance(raw_owner, (int, float)) else None
         docs.append(
             HybridDoc(
                 vec_id=vec_id,
@@ -145,6 +146,7 @@ def _build_docs(data: dict) -> list[HybridDoc]:
                 chunk=meta.get("chunk"),
                 content=documents[i] if i < len(documents) else "",
                 embedding=embedding,
+                owner_id=owner_id,
             )
         )
     return docs
@@ -160,7 +162,6 @@ class HybridIndex:
         self._attempted = False
         self._load_error: str | None = None
 
-    # ---------------------------------------------------------------- 加载
     def ensure_loaded(self) -> bool:
         if self._docs is not None:
             return True
@@ -205,9 +206,13 @@ class HybridIndex:
         return self._load_error
 
     def bm25_search(self, query: str, k: int) -> list[tuple[HybridDoc, float]]:
-        if not self.ensure_loaded() or self._bm25 is None:
+        if not self.ensure_loaded():
             return []
-        return self._bm25.search(query, k)
+        # 先捕获局部不可变引用：即使其他并发线程此刻调用 invalidate() 置空 self._bm25，也不会触发 NoneType 竞态
+        bm25 = self._bm25
+        if bm25 is None:
+            return []
+        return bm25.search(query, k)
 
 
 _index = HybridIndex()

@@ -3,6 +3,7 @@ import logging
 import time
 import uuid
 from datetime import datetime
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from app.models.chat_log import ChatLog
 from app.models.conversation import Conversation
@@ -11,6 +12,7 @@ from app.services.llm_service import LLMService
 from app.services.prompt_service import PromptService
 from app.services import grounding, query_alias, query_rewrite
 from app.services.rag_service import RAGService, RetrievalFailed
+from app.services.hybrid_service import current_search_user_id
 from app.services.text_clean import InputCleaner
 from app.services.image_input import extract_image_text, merge_query, public_meta
 from app.core.config import settings
@@ -47,15 +49,51 @@ class ChatService:
         self.rag = RAGService()
     def new_conversation_id(self) -> str:
         return str(uuid.uuid4())
+
+    @staticmethod
+    def _user_clause(col, user_id: int | None):
+        return col.is_(None) if user_id is None else (col == user_id)
+
+    def assert_conversation_access(
+        self, db: Session, conversation_id: str | None, user_id: int | None
+    ) -> Conversation | None:
+        """校验会话归属权：禁止任何用户读取、续写或覆盖其他用户的 conversation_id。"""
+        if not conversation_id:
+            return None
+        conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+        if conv is not None and conv.user_id != user_id:
+            raise HTTPException(status_code=403, detail="无权访问其他用户的会话")
+        # 防御无 Conversation 记录但 ChatLog 已存在的边缘情况
+        if conv is None:
+            foreign_log = (
+                db.query(ChatLog.id)
+                .filter(
+                    ChatLog.conversation_id == conversation_id,
+                    ChatLog.user_id != user_id if user_id is not None else ChatLog.user_id.is_not(None),
+                )
+                .first()
+            )
+            if foreign_log is not None:
+                raise HTTPException(status_code=403, detail="无权访问其他用户的会话")
+        return conv
+
     ##会话记忆
-    def _load_history(self, db: Session, conversation_id: str | None, limit: int) -> list[dict]:
-        # 从 ChatLog 中读取同一会话最近若干轮成功对话，作为上下文记忆。
+    def _load_history(
+        self,
+        db: Session,
+        conversation_id: str | None,
+        limit: int,
+        user_id: int | None = None,
+    ) -> list[dict]:
+        # 从 ChatLog 中读取当前用户同一会话最近若干轮成功对话，作为上下文记忆。
         if not conversation_id or limit <= 0:
             return []
+        self.assert_conversation_access(db, conversation_id, user_id)
         logs = (
             db.query(ChatLog)
             .filter(
                 ChatLog.conversation_id == conversation_id,
+                self._user_clause(ChatLog.user_id, user_id),
                 ChatLog.status == "success",
             )
             .order_by(ChatLog.created_at.desc(), ChatLog.id.desc())
@@ -70,14 +108,20 @@ class ChatService:
                 history.append({"role": "assistant", "content": log.assistant_output})
         return history
     ##
-    def _ensure_conversation(self, db: Session, conversation_id: str | None, query: str):
+    def _ensure_conversation(
+        self,
+        db: Session,
+        conversation_id: str | None,
+        query: str,
+        user_id: int | None = None,
+    ):
         # 确保 conversations 表中有该会话记录；首次对话时自动用问题前30字做标题。
         if not conversation_id:
             return
-        conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+        conv = self.assert_conversation_access(db, conversation_id, user_id)
         if not conv:
             title = query[:30] if len(query) > 30 else query
-            conv = Conversation(id=conversation_id, title=title)
+            conv = Conversation(id=conversation_id, user_id=user_id, title=title)
             db.add(conv)
         elif conv.title == "新会话":
             conv.title = query[:30] if len(query) > 30 else query
@@ -95,8 +139,9 @@ class ChatService:
             return settings.DEEPSEEK_MODEL
         return "unknown"
 
-    def _prepare(self, db: Session, req: ChatRequest) -> dict:
+    def _prepare(self, db: Session, req: ChatRequest, user_id: int | None = None) -> dict:
         """解析 Prompt / 模型参数 / 会话记忆，得到本轮上下文（RAG 单独处理）。"""
+        self.assert_conversation_access(db, req.conversation_id, user_id)
         prompt_name = None
         system_prompt = req.system_prompt or "你是工业 LLMOps 平台中的智能助手，请准确、简洁地回答。"
         provider = req.model_provider or "ollama"
@@ -129,7 +174,7 @@ class ChatService:
             "步骤3：加载系统提示词。",
         ]
         if req.prompt_id:
-            prompt = self.prompt_service.get(db, req.prompt_id)
+            prompt = self.prompt_service.get(db, req.prompt_id, user_id=user_id)
             if prompt:
                 prompt_name = prompt.name
                 system_prompt = prompt.system_prompt
@@ -149,7 +194,9 @@ class ChatService:
 
         history: list[dict] = []
         if req.memory_enabled and req.conversation_id:
-            history = self._load_history(db, req.conversation_id, settings.MEMORY_MAX_TURNS)
+            history = self._load_history(
+                db, req.conversation_id, settings.MEMORY_MAX_TURNS, user_id=user_id
+            )
             workflow_reasoning.append(
                 f"步骤5：加载会话记忆，conversation_id={req.conversation_id}，"
                 f"共 {len(history) // 2} 轮历史对话。"
@@ -176,6 +223,7 @@ class ChatService:
             "rerank_requested": False,
             "rerank_available": False,
             "timings": {},
+            "user_id": user_id,
         }
 
     def _clean_query(self, req: ChatRequest) -> tuple[str, dict]:
@@ -279,14 +327,21 @@ class ChatService:
             )
         # search() 内部已完成「取宽候选 → 按阈值过滤 → 截断」，此处不再重复过滤
         # timing 只写不读：把检索/精排耗时直接记到本轮 ctx 里，供日志与响应展示
+        search_tok = current_search_user_id.set(ctx.get("user_id"))
         try:
             rag_docs = self.rag.search(
-                db, search_query, use_rerank=req.use_rerank, timing=ctx.get("timings"),
+                db,
+                search_query,
+                use_rerank=req.use_rerank,
+                timing=ctx.get("timings"),
             )
             if not rag_docs and search_query.strip() != query.strip():
                 # 改写没召回到东西：用原句兜底再检一次，避免"改坏"比"不改"更差
                 rag_docs = self.rag.search(
-                    db, query, use_rerank=req.use_rerank, timing=ctx.get("timings"),
+                    db,
+                    query,
+                    use_rerank=req.use_rerank,
+                    timing=ctx.get("timings"),
                 )
                 rewrite_meta["fallback"] = "origin"
                 workflow_reasoning.append("步骤6-2：改写未召回，已用原句兜底重检。")
@@ -298,6 +353,8 @@ class ChatService:
                 f"步骤6：向量检索失败（{exc}），本次按检索失败处理，不调用模型，也不记为无命中。"
             )
             return
+        finally:
+            current_search_user_id.reset(search_tok)
         ctx["rag_docs"] = rag_docs
         rerank_requested, rerank_available, score_mode = self.rag.rerank_state(req.use_rerank)
         ctx["score_mode"] = score_mode
@@ -384,9 +441,12 @@ class ChatService:
         return "已调用 DeepSeek 云端 API 模式，并完成 Prompt/RAG/会话记忆/日志流程。"
 
     def _save_success_log(self, db: Session, req: ChatRequest, ctx: dict, answer: str,
-                          total_tokens: int, latency_ms: int, timings: dict | None = None) -> None:
+                          total_tokens: int, latency_ms: int, timings: dict | None = None,
+                          user_id: int | None = None) -> None:
+        uid = ctx.get("user_id") if user_id is None else user_id
         db.add(
             ChatLog(
+                user_id=uid,
                 conversation_id=req.conversation_id,
                 user_input=req.query,
                 assistant_output=answer,
@@ -400,13 +460,15 @@ class ChatService:
             )
         )
         db.commit()
-        self._ensure_conversation(db, req.conversation_id, req.query)
+        self._ensure_conversation(db, req.conversation_id, req.query, user_id=uid)
 
     def _save_failed_log(self, db: Session, req: ChatRequest, ctx: dict | None,
                          partial_answer: str, latency_ms: int, error: Exception,
-                         timings: dict | None = None) -> None:
+                         timings: dict | None = None, user_id: int | None = None) -> None:
+        uid = (ctx or {}).get("user_id") if user_id is None else user_id
         db.add(
             ChatLog(
+                user_id=uid,
                 conversation_id=req.conversation_id,
                 user_input=req.query,
                 assistant_output=partial_answer or "",
@@ -422,12 +484,13 @@ class ChatService:
         )
         db.commit()
 
-    def chat(self, db: Session, req: ChatRequest):
+    def chat(self, db: Session, req: ChatRequest, user_id: int | None = None):
         """非流式对话（保留给旧前端 / 流式失败时的降级路径）。"""
+        self.assert_conversation_access(db, req.conversation_id, user_id)
         start = time.time()
         timings: dict = {}
         t_prepare = time.perf_counter()
-        ctx = self._prepare(db, req)
+        ctx = self._prepare(db, req, user_id=user_id)
         timings["prepare_ms"] = int((time.perf_counter() - t_prepare) * 1000)
         timings["clean_ms"] = (ctx.get("clean_meta") or {}).get("ms", 0)
         ctx["timings"] = timings
@@ -450,6 +513,8 @@ class ChatService:
                 timings["llm_ms"] = 0
             else:
                 ctx["workflow_reasoning"].append("步骤7：调用大模型生成回答。")
+                if not db.new and not db.dirty and not db.deleted:
+                    db.close()
                 t_llm = time.perf_counter()
                 result = self.llm.chat(
                     query=ctx["final_query"],
@@ -495,15 +560,16 @@ class ChatService:
         except Exception as e:
             latency_ms = int((time.time() - start) * 1000)
             timings["total_ms"] = latency_ms
-            self._save_failed_log(db, req, ctx, "", latency_ms, e, timings)
+            self._save_failed_log(db, req, ctx, "", latency_ms, e, timings, user_id=user_id)
             raise
 
-    def stream(self, db: Session, req: ChatRequest):
+    def stream(self, db: Session, req: ChatRequest, user_id: int | None = None):
         """流式对话：产出事件字典，由 API 层转成 SSE。
 
         事件顺序：status(preparing) → status(retrieving) → meta → status(generating)
         → reasoning/delta* → done；异常时产出 error（并写 failed 日志）。
         """
+        self.assert_conversation_access(db, req.conversation_id, user_id)
         start = time.time()
         timings: dict = {}
         ctx: dict | None = None
@@ -513,7 +579,7 @@ class ChatService:
         try:
             yield {"event": "status", "data": {"phase": "preparing"}}
             t_prepare = time.perf_counter()
-            ctx = self._prepare(db, req)
+            ctx = self._prepare(db, req, user_id=user_id)
             timings["prepare_ms"] = int((time.perf_counter() - t_prepare) * 1000)
             timings["clean_ms"] = (ctx.get("clean_meta") or {}).get("ms", 0)
             ctx["timings"] = timings
@@ -557,6 +623,9 @@ class ChatService:
                     ctx["canned_answer"], ctx["provider"], ctx["model_name"], canned_reasoning,
                 )
             else:
+                # 进入漫长外部 LLM 网络流之前归还空闲数据库连接，避免高并发流式请求耗尽连接池
+                if not db.new and not db.dirty and not db.deleted:
+                    db.close()
                 model_stream = self.llm.chat_stream(
                     query=ctx["final_query"],
                     system_prompt=ctx["system_prompt"],
@@ -641,5 +710,5 @@ class ChatService:
             logger.exception("chat.stream failed")
             latency_ms = int((time.time() - start) * 1000)
             timings["total_ms"] = latency_ms
-            self._save_failed_log(db, req, ctx, "".join(answer_parts), latency_ms, exc, timings)
+            self._save_failed_log(db, req, ctx, "".join(answer_parts), latency_ms, exc, timings, user_id=user_id)
             yield {"event": "error", "data": {"message": str(exc), "latency_ms": latency_ms}}

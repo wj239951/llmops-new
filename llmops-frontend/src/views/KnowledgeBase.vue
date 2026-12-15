@@ -27,17 +27,33 @@
     <div class="card">
         <el-table :data="rows">
         <el-table-column prop="id" label="ID" width="80" />
+        <el-table-column label="归属" width="120">
+          <template #default="{ row }">
+            <el-tag v-if="row.is_system" type="info" size="small">公共基座·只读</el-tag>
+            <el-tag v-else type="success" size="small">我的私有</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="title" label="标题" />
         <el-table-column prop="source" label="来源" />
         <el-table-column prop="created_at" label="创建时间" />
-        <el-table-column label="操作1" width="120">
+        <el-table-column label="操作1" width="110">
           <template #default="{ row }">
-            <el-button type="primary" size="small" @click="editRow(row)">修改</el-button>
+            <el-button
+              type="primary"
+              size="small"
+              :disabled="!canWrite(row)"
+              @click="editRow(row)"
+            >修改</el-button>
           </template>
         </el-table-column>
-         <el-table-column label="操作2" width="120">
+         <el-table-column label="操作2" width="110">
           <template #default="{ row }">
-            <el-button type="primary" size="small" @click="deleteRow(row)">删除</el-button>
+            <el-button
+              type="danger"
+              size="small"
+              :disabled="!canWrite(row)"
+              @click="deleteRow(row)"
+            >删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -58,6 +74,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import type { KnowledgeDocument } from '../types'
+import { currentUser } from '../api/auth'
 import { createKnowledge, listKnowledgePage, updateKnowledge, deleteKnowledge, uploadKnowledge } from '../api/knowledge'
 import { ElMessage, ElMessageBox, type UploadFile, type UploadInstance } from 'element-plus'
 
@@ -72,6 +89,11 @@ const form = reactive({
   title: 'LLMOps 说明',
   content: 'Prompt 管理、RAG、模型调用、日志监控、工具调用是工业 LLMOps 的核心能力。本地版使用Ollama 调用 deepseek-R1:7b，云端使用 DeepSeek API。'
 })
+
+function canWrite(row: KnowledgeDocument) {
+  if (currentUser.value?.role === 'admin') return true
+  return !row.is_system
+}
 
 function handleFileChange(file: UploadFile) {
   selectedFile.value = file.raw ?? null

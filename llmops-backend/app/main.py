@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings, BACKEND_DIR
 from app.core.database import init_db
 from app.core.security import require_auth
+from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.prompt import router as prompt_router
 from app.api.knowledge import router as knowledge_router
@@ -49,6 +50,12 @@ def _warmup_rerank() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        import anyio
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        limiter.total_tokens = 64
+    except Exception:
+        pass
     init_db()
     _check_config()
     _warmup_rerank()
@@ -77,6 +84,7 @@ def root():
         "virtual_machine": False,
     }
 
+app.include_router(auth_router, prefix=settings.API_PREFIX)
 app.include_router(chat_router, prefix=settings.API_PREFIX, dependencies=[Depends(require_auth)])
 app.include_router(prompt_router, prefix=settings.API_PREFIX, dependencies=[Depends(require_auth)])
 app.include_router(knowledge_router, prefix=settings.API_PREFIX, dependencies=[Depends(require_auth)])

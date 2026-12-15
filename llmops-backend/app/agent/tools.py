@@ -15,6 +15,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.ops import Equipment, SparePart, WorkOrder, seed_default_ops_data
+from app.services.hybrid_service import current_search_user_id
 from app.services.rag_service import RAGService, RetrievalFailed
 
 
@@ -28,6 +29,8 @@ class ToolContext:
     collected_sources: list[dict] = field(default_factory=list)
     rag_status: str = "off"
     approved_by: str | None = None
+    user_id: int | None = None
+    user_label: str = "agent"
 
 
 @dataclass
@@ -136,6 +139,7 @@ class SearchKnowledgeArgs(BaseModel):
 
 def _handle_search_knowledge_base(args: SearchKnowledgeArgs, ctx: ToolContext) -> dict:
     effective_rerank = ctx.use_rerank if args.use_rerank is None else args.use_rerank
+    search_tok = current_search_user_id.set(ctx.user_id)
     try:
         docs = ctx.rag_service.search(ctx.db, args.query, use_rerank=effective_rerank)
     except RetrievalFailed as exc:
@@ -148,6 +152,8 @@ def _handle_search_knowledge_base(args: SearchKnowledgeArgs, ctx: ToolContext) -
             "snippets": [],
             "hint": "向量检索通道不可用，请向用户说明检索失败原因，不要编造知识库结论。",
         }
+    finally:
+        current_search_user_id.reset(search_tok)
 
     _req, _avail, score_mode = ctx.rag_service.rerank_state(effective_rerank)
     if not docs:
@@ -230,13 +236,12 @@ def _handle_query_equipment_status(args: QueryEquipmentArgs, ctx: ToolContext) -
         return {"count": 0, "equipments": [], "hint": "台账中未查到匹配设备，请核对设备编号或去掉过滤条件查看全部设备。"}
 
     codes = [e.code for e in equipments]
-    recent_orders = (
-        ctx.db.query(WorkOrder)
-        .filter(WorkOrder.equipment_code.in_(codes))
-        .order_by(WorkOrder.id.desc())
-        .limit(20)
-        .all()
-    )
+    wo_q = ctx.db.query(WorkOrder).filter(WorkOrder.equipment_code.in_(codes))
+    if ctx.user_id is None:
+        wo_q = wo_q.filter(WorkOrder.user_id.is_(None))
+    else:
+        wo_q = wo_q.filter(WorkOrder.user_id == ctx.user_id)
+    recent_orders = wo_q.order_by(WorkOrder.id.desc()).limit(20).all()
     orders_by_code: dict[str, list[dict]] = {}
     for wo in recent_orders:
         orders_by_code.setdefault(wo.equipment_code, []).append({
@@ -420,6 +425,7 @@ class CreateWorkOrderArgs(BaseModel):
 def _handle_create_work_order(args: CreateWorkOrderArgs, ctx: ToolContext) -> dict:
     order_no = f"WO-{datetime.utcnow().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
     wo = WorkOrder(
+        user_id=ctx.user_id,
         order_no=order_no,
         equipment_code=args.equipment_code.strip(),
         fault_code=args.fault_code.strip() if args.fault_code else None,
@@ -427,7 +433,7 @@ def _handle_create_work_order(args: CreateWorkOrderArgs, ctx: ToolContext) -> di
         description=args.description.strip(),
         priority=args.priority,
         status="open",
-        requested_by="agent",
+        requested_by=ctx.user_label or "agent",
         approved_by=ctx.approved_by,
     )
     ctx.db.add(wo)

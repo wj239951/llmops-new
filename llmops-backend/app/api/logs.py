@@ -1,21 +1,34 @@
-# 运行日志接口，查询最近模型调用记录。
+# 运行日志接口，查询当前登录用户最近的模型调用记录。
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.security import CurrentUser, get_current_user
 from app.models.chat_log import ChatLog
 
 router = APIRouter(prefix="/logs", tags=["Logs"])
 
+
 @router.get("")
-def list_logs(page: int = 1, page_size: int = 10, status: str | None = None, db: Session = Depends(get_db)):
-    q = db.query(ChatLog)
-    if status:  # 传了状态才过滤，不传返回全部
+def list_logs(
+    page: int = 1,
+    page_size: int = 10,
+    status: str | None = None,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    owner_clause = (
+        ChatLog.user_id.is_(None)
+        if current_user.id is None
+        else (ChatLog.user_id == current_user.id)
+    )
+    q = db.query(ChatLog).filter(owner_clause)
+    if status:
         q = q.filter(ChatLog.status == status)
-    total = q.count()  # 总数要用带过滤条件的 q，分页条才准
+    total = q.count()
     rows = (
         q.order_by(ChatLog.id.desc())
-        .offset((page - 1) * page_size)  # 跳过前面几页
-        .limit(page_size)                # 每页取几条
+        .offset((page - 1) * page_size)
+        .limit(page_size)
         .all()
     )
     return {

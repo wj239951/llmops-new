@@ -83,8 +83,9 @@ export async function sendChatStream(
   })
 
   if (resp.status === 401) {
-    // 与 src/api/request.ts 响应拦截器保持一致：口令失效清 token 回门禁页重来
+    // 与 src/api/request.ts 响应拦截器保持一致：登录失效清 token 回登录门户
     localStorage.removeItem('token')
+    localStorage.removeItem('auth_user')
     location.reload()
     throw new Error('登录已过期，请重新登录')
   }

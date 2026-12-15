@@ -19,34 +19,35 @@ class MCPStdioClient:
         self.timeout_s = timeout_s
         self._proc: subprocess.Popen[str] | None = None
         self._req_id = 0
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     def start(self) -> dict[str, Any]:
-        if self._proc is not None and self._proc.poll() is None:
-            return {}
-        env = dict(os.environ)
-        env["PYTHONIOENCODING"] = "utf-8"
-        self._proc = subprocess.Popen(
-            self.command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-            env=env,
-        )
-        init_res = self._request(
-            "initialize",
-            {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "clientInfo": {"name": "llmops-agent-client", "version": "1.0.0"},
-            },
-        )
-        self._notify("notifications/initialized", {})
-        return init_res
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return {}
+            env = dict(os.environ)
+            env["PYTHONIOENCODING"] = "utf-8"
+            self._proc = subprocess.Popen(
+                self.command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+            )
+            init_res = self._request(
+                "initialize",
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "llmops-agent-client", "version": "1.0.0"},
+                },
+            )
+            self._notify("notifications/initialized", {})
+            return init_res
 
     def _next_id(self) -> int:
         self._req_id += 1

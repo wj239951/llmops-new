@@ -29,6 +29,7 @@ request.interceptors.response.use(
     // 口令失效（比如服务器换过口令、本地还存着旧 token）：清掉回门禁页重来
     if (error.response?.status === 401) {
       localStorage.removeItem('token')
+      localStorage.removeItem('auth_user')
       location.reload()
       return Promise.reject(error)
     }

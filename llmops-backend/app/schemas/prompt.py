@@ -1,6 +1,7 @@
 # Prompt 新增、修改、返回数据结构。
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
 
 class PromptCreate(BaseModel):
     name: str
@@ -12,6 +13,7 @@ class PromptCreate(BaseModel):
     top_p: float = Field(default=0.9, ge=0, le=1)
     enabled: bool = True
 
+
 class PromptUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -22,8 +24,13 @@ class PromptUpdate(BaseModel):
     top_p: float | None = None
     enabled: bool | None = None
 
+
 class PromptOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
+    user_id: int | None = None
+    is_system: bool = True
     name: str
     description: str | None
     system_prompt: str
@@ -34,6 +41,3 @@ class PromptOut(BaseModel):
     enabled: bool
     created_at: datetime
     updated_at: datetime
-
-    class Config:
-        from_attributes = True

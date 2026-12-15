@@ -2,18 +2,24 @@
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
+
 class KnowledgeCreate(BaseModel):
     title: str
     content: str
     source: str | None = None
 
+
 class KnowledgeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
     id: int
+    user_id: int | None = None
+    is_system: bool = True
     title: str
     content: str
     source: str | None = None
     created_at: datetime
+
 
 class KnowledgeUpdate(BaseModel):
     title: str | None = None

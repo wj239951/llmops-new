@@ -149,8 +149,10 @@ class AgentRuntime:
         status: str = "ok",
         latency_ms: int = 0,
         tokens: int = 0,
+        user_id: int | None = None,
     ) -> None:
         db.add(AgentTraceSpan(
+            user_id=user_id,
             run_id=run_id,
             conversation_id=conversation_id,
             step_index=step_index,
@@ -171,11 +173,13 @@ class AgentRuntime:
         conversation_id: str | None,
         status: str,
         state_json: dict | None = None,
+        user_id: int | None = None,
     ) -> None:
         cp = db.query(AgentCheckpoint).filter(AgentCheckpoint.run_id == run_id).first()
         if cp is None:
             cp = AgentCheckpoint(
                 run_id=run_id,
+                user_id=user_id,
                 conversation_id=conversation_id,
                 status=status,
                 state_json=state_json,
@@ -200,8 +204,10 @@ class AgentRuntime:
         timings: dict | None,
         status: str = "success",
         error_message: str | None = None,
+        user_id: int | None = None,
     ) -> None:
         db.add(ChatLog(
+            user_id=user_id,
             conversation_id=conversation_id,
             user_input=user_input,
             assistant_output=assistant_output,
@@ -216,9 +222,11 @@ class AgentRuntime:
         ))
         db.commit()
         if status == "success" and conversation_id:
-            ChatService()._ensure_conversation(db, conversation_id, user_input)
+            ChatService()._ensure_conversation(db, conversation_id, user_input, user_id=user_id)
 
-    def _prepare_context(self, db: Session, req: Any) -> dict:
+    def _prepare_context(self, db: Session, req: Any, user_id: int | None = None) -> dict:
+        chat_svc = ChatService()
+        chat_svc.assert_conversation_access(db, getattr(req, "conversation_id", None), user_id)
         provider = req.model_provider or settings.DEFAULT_MODEL_PROVIDER
         model_name = self._resolve_model_name(provider, getattr(req, "model_name", None))
 
@@ -237,7 +245,9 @@ class AgentRuntime:
 
         history: list[dict] = []
         if getattr(req, "memory_enabled", True) and getattr(req, "conversation_id", None):
-            history = ChatService()._load_history(db, req.conversation_id, settings.MEMORY_MAX_TURNS)
+            history = chat_svc._load_history(
+                db, req.conversation_id, settings.MEMORY_MAX_TURNS, user_id=user_id
+            )
 
         messages: list[dict] = [{"role": "system", "content": AGENT_SYSTEM_PROMPT}]
         for msg in history:
@@ -368,6 +378,7 @@ class AgentRuntime:
                     input_json={"rule": rule_name},
                     output_json={"action": "refuse"},
                     status="triggered",
+                    user_id=tool_ctx.user_id,
                 )
                 if stream:
                     yield {"event": "delta", "data": {"content": refusal_msg}}
@@ -382,7 +393,7 @@ class AgentRuntime:
                     "latency_ms": latency_ms,
                     "rag_status": "off",
                     "guardrail": rule_name,
-                })
+                }, user_id=tool_ctx.user_id)
                 self._save_chat_log(
                     db=db,
                     conversation_id=conversation_id,
@@ -394,6 +405,7 @@ class AgentRuntime:
                     latency_ms=latency_ms,
                     timings=timings,
                     status="success",
+                    user_id=tool_ctx.user_id,
                 )
                 yield {
                     "event": "done",
@@ -422,6 +434,8 @@ class AgentRuntime:
                 "data": {"step": step_index, "phase": "thinking", "max_steps": max_steps},
             }
 
+            if not db.new and not db.dirty and not db.deleted:
+                db.close()
             t_llm = time.perf_counter()
             llm_result: dict = {}
             for item in self._invoke_llm(
@@ -464,6 +478,7 @@ class AgentRuntime:
                 status="ok",
                 latency_ms=llm_ms,
                 tokens=turn_tokens,
+                user_id=tool_ctx.user_id,
             )
 
             if not tool_calls:
@@ -481,6 +496,7 @@ class AgentRuntime:
                     name="token_budget_exceeded",
                     input_json={"total_tokens": total_tokens, "limit": settings.AGENT_MAX_TOKENS},
                     status="triggered",
+                    user_id=tool_ctx.user_id,
                 )
                 force_synthesis = True
                 break
@@ -548,6 +564,7 @@ class AgentRuntime:
                         input_json={"raw_arguments": raw_args},
                         output_json=err_obs,
                         status="validation_error",
+                        user_id=tool_ctx.user_id,
                     )
                     messages.append({
                         "role": "tool",
@@ -601,6 +618,7 @@ class AgentRuntime:
                             input_json={"tool": tc_name, "arguments": args_dict},
                             output_json=dup_obs,
                             status="triggered",
+                            user_id=tool_ctx.user_id,
                         )
                         messages.append({
                             "role": "tool",
@@ -619,6 +637,7 @@ class AgentRuntime:
                         name="duplicate_tool_call_stop",
                         input_json={"tool": tc_name, "arguments": args_dict},
                         status="triggered",
+                        user_id=tool_ctx.user_id,
                     )
                     force_synthesis = True
                     break
@@ -674,8 +693,12 @@ class AgentRuntime:
                         "reasoning_parts": reasoning_parts,
                         "total_tokens": total_tokens,
                         "call_counts": call_counts,
+                        "user_id": tool_ctx.user_id,
+                        "user_label": tool_ctx.user_label,
                     }
-                    self._save_checkpoint(db, run_id, conversation_id, "awaiting_approval", checkpoint_state)
+                    self._save_checkpoint(
+                        db, run_id, conversation_id, "awaiting_approval", checkpoint_state, user_id=tool_ctx.user_id
+                    )
                     self._record_span(
                         db=db,
                         run_id=run_id,
@@ -686,6 +709,7 @@ class AgentRuntime:
                         input_json=args_dict,
                         output_json={"status": "pending_approval"},
                         status="pending_approval",
+                        user_id=tool_ctx.user_id,
                     )
                     yield {"event": "approval_required", "data": pending}
                     latency_ms = int((time.time() - start_ts) * 1000)
@@ -755,6 +779,7 @@ class AgentRuntime:
                     output_json=tool_result,
                     status=tool_status,
                     latency_ms=tool_ms,
+                    user_id=tool_ctx.user_id,
                 )
                 messages.append({
                     "role": "tool",
@@ -778,6 +803,7 @@ class AgentRuntime:
                 name="max_steps_reached",
                 input_json={"max_steps": max_steps},
                 status="triggered",
+                user_id=tool_ctx.user_id,
             )
 
         if force_synthesis and not final_answer:
@@ -827,6 +853,7 @@ class AgentRuntime:
                 status="ok",
                 latency_ms=synth_ms,
                 tokens=synth_tokens,
+                user_id=tool_ctx.user_id,
             )
 
         latency_ms = int((time.time() - start_ts) * 1000)
@@ -839,7 +866,7 @@ class AgentRuntime:
             "total_tokens": total_tokens,
             "latency_ms": latency_ms,
             "rag_status": tool_ctx.rag_status,
-        })
+        }, user_id=tool_ctx.user_id)
         self._save_chat_log(
             db=db,
             conversation_id=conversation_id,
@@ -851,6 +878,7 @@ class AgentRuntime:
             latency_ms=latency_ms,
             timings=timings,
             status="success",
+            user_id=tool_ctx.user_id,
         )
         done_payload = {
             "run_id": run_id,
@@ -870,14 +898,21 @@ class AgentRuntime:
         }
         yield {"event": "done", "data": done_payload}
 
-    def run_stream(self, db: Session, req: Any):
+    def run_stream(
+        self,
+        db: Session,
+        req: Any,
+        user_id: int | None = None,
+        user_label: str | None = None,
+    ):
+        ChatService().assert_conversation_access(db, getattr(req, "conversation_id", None), user_id)
         start_ts = time.time()
         run_id = uuid.uuid4().hex
         conversation_id = getattr(req, "conversation_id", None)
         prep: dict | None = None
         try:
             yield {"event": "status", "data": {"phase": "preparing"}}
-            prep = self._prepare_context(db, req)
+            prep = self._prepare_context(db, req, user_id=user_id)
             extra_meta = {
                 "clean": self._clean_public(prep["clean_meta"], prep["clean_query"]),
                 "image": public_meta(prep["image_meta"]),
@@ -892,8 +927,14 @@ class AgentRuntime:
                     **extra_meta,
                 },
             }
-            self._save_checkpoint(db, run_id, conversation_id, "running", {"user_query": req.query})
-            tool_ctx = ToolContext(db=db, rag_service=self.rag, use_rerank=prep["use_rerank"])
+            self._save_checkpoint(db, run_id, conversation_id, "running", {"user_query": req.query}, user_id=user_id)
+            tool_ctx = ToolContext(
+                db=db,
+                rag_service=self.rag,
+                use_rerank=prep["use_rerank"],
+                user_id=user_id,
+                user_label=user_label or "agent",
+            )
             yield from self._run_loop(
                 db=db,
                 run_id=run_id,
@@ -925,7 +966,7 @@ class AgentRuntime:
                 "model_name": (prep or {}).get("model_name") or getattr(req, "model_name", None) or "unknown",
                 "latency_ms": latency_ms,
                 "error": str(exc),
-            })
+            }, user_id=user_id)
             self._save_chat_log(
                 db=db,
                 conversation_id=conversation_id,
@@ -938,20 +979,33 @@ class AgentRuntime:
                 timings={"total_ms": latency_ms},
                 status="failed",
                 error_message=str(exc),
+                user_id=user_id,
             )
             yield {"event": "error", "data": {"message": str(exc), "run_id": run_id, "latency_ms": latency_ms}}
 
-    def run(self, db: Session, req: Any) -> dict:
+    def run(
+        self,
+        db: Session,
+        req: Any,
+        user_id: int | None = None,
+        user_label: str | None = None,
+    ) -> dict:
         start_ts = time.time()
         run_id = uuid.uuid4().hex
         conversation_id = getattr(req, "conversation_id", None)
-        prep = self._prepare_context(db, req)
+        prep = self._prepare_context(db, req, user_id=user_id)
         extra_meta = {
             "clean": self._clean_public(prep["clean_meta"], prep["clean_query"]),
             "image": public_meta(prep["image_meta"]),
         }
-        self._save_checkpoint(db, run_id, conversation_id, "running", {"user_query": req.query})
-        tool_ctx = ToolContext(db=db, rag_service=self.rag, use_rerank=prep["use_rerank"])
+        self._save_checkpoint(db, run_id, conversation_id, "running", {"user_query": req.query}, user_id=user_id)
+        tool_ctx = ToolContext(
+            db=db,
+            rag_service=self.rag,
+            use_rerank=prep["use_rerank"],
+            user_id=user_id,
+            user_label=user_label or "agent",
+        )
         try:
             done_payload: dict | None = None
             for ev in self._run_loop(
@@ -987,7 +1041,7 @@ class AgentRuntime:
                 "model_name": (prep or {}).get("model_name") or getattr(req, "model_name", None) or "unknown",
                 "latency_ms": latency_ms,
                 "error": str(exc),
-            })
+            }, user_id=user_id)
             self._save_chat_log(
                 db=db,
                 conversation_id=conversation_id,
@@ -1000,6 +1054,7 @@ class AgentRuntime:
                 timings={"total_ms": latency_ms},
                 status="failed",
                 error_message=str(exc),
+                user_id=user_id,
             )
             raise
 
@@ -1011,9 +1066,11 @@ class AgentRuntime:
         modified_args: dict | None,
         comment: str | None,
         stream: bool,
+        user_id: int | None = None,
+        user_label: str | None = None,
     ):
         cp = db.query(AgentCheckpoint).filter(AgentCheckpoint.run_id == run_id).first()
-        if cp is None:
+        if cp is None or cp.user_id != user_id:
             raise LookupError(f"未找到运行记录 run_id={run_id}")
         if cp.status != "awaiting_approval":
             raise ValueError(f"当前运行状态为 '{cp.status}'，无法重复审批。")
@@ -1045,7 +1102,9 @@ class AgentRuntime:
             use_rerank=state.get("use_rerank"),
             collected_sources=list(state.get("collected_sources") or []),
             rag_status=state.get("rag_status") or "off",
-            approved_by="operator" if approved else None,
+            approved_by=(user_label or "operator") if approved else None,
+            user_id=cp.user_id,
+            user_label=user_label or state.get("user_label") or "agent",
         )
         start_ts = time.time()
 
@@ -1070,6 +1129,7 @@ class AgentRuntime:
                 input_json=merged_args,
                 output_json={"approved": False, "comment": comment},
                 status="rejected",
+                user_id=cp.user_id,
             )
             reject_obs = {
                 "status": "rejected_by_user",
@@ -1123,7 +1183,7 @@ class AgentRuntime:
                 "total_tokens": total_tokens,
                 "latency_ms": latency_ms,
                 "comment": comment,
-            })
+            }, user_id=cp.user_id)
             self._save_chat_log(
                 db=db,
                 conversation_id=conversation_id,
@@ -1135,6 +1195,7 @@ class AgentRuntime:
                 latency_ms=latency_ms,
                 timings={"total_ms": latency_ms, "steps": len(steps_log)},
                 status="success",
+                user_id=cp.user_id,
             )
             yield {
                 "event": "done",
@@ -1171,6 +1232,7 @@ class AgentRuntime:
             input_json=self._dump_args(parsed_args),
             output_json={"approved": True, "comment": comment},
             status="ok",
+            user_id=cp.user_id,
         )
         t_tool = time.perf_counter()
         tool_result = self.registry.execute(tc_name, parsed_args, tool_ctx)
@@ -1193,6 +1255,7 @@ class AgentRuntime:
             output_json=tool_result,
             status="ok",
             latency_ms=tool_ms,
+            user_id=cp.user_id,
         )
         yield {
             "event": "tool_result",
@@ -1241,9 +1304,16 @@ class AgentRuntime:
         approved: bool,
         modified_args: dict | None = None,
         comment: str | None = None,
+        user_id: int | None = None,
+        user_label: str | None = None,
     ):
+        cp = db.query(AgentCheckpoint).filter(AgentCheckpoint.run_id == run_id).first()
+        if cp is None or cp.user_id != user_id:
+            raise LookupError(f"未找到运行记录 run_id={run_id}")
         try:
-            yield from self._resume_loop(db, run_id, approved, modified_args, comment, stream=True)
+            yield from self._resume_loop(
+                db, run_id, approved, modified_args, comment, stream=True, user_id=user_id, user_label=user_label
+            )
         except Exception as exc:
             logger.exception("agent.resume_stream failed")
             yield {"event": "error", "data": {"message": str(exc), "run_id": run_id}}
@@ -1255,9 +1325,13 @@ class AgentRuntime:
         approved: bool,
         modified_args: dict | None = None,
         comment: str | None = None,
+        user_id: int | None = None,
+        user_label: str | None = None,
     ) -> dict:
         done_payload: dict | None = None
-        for ev in self._resume_loop(db, run_id, approved, modified_args, comment, stream=False):
+        for ev in self._resume_loop(
+            db, run_id, approved, modified_args, comment, stream=False, user_id=user_id, user_label=user_label
+        ):
             if ev.get("event") == "done":
                 done_payload = ev["data"]
         return done_payload or {}
